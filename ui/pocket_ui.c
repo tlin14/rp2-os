@@ -874,16 +874,41 @@ static void set_cpu_governor(const char *gov) {
     }
 }
 
+static void drain_input_events(int fds[MAX_EVENTS], int count) {
+    struct input_event ev;
+    for (int i = 0; i < count; i++) {
+        while (read(fds[i], &ev, sizeof(ev)) == (ssize_t)sizeof(ev)) {
+        }
+    }
+    g_power_held = 0;
+}
+
 static void enter_sleep_mode(Framebuffer *fb, int in_fds[MAX_EVENTS], int in_cnt) {
     write_sysfs("/sys/class/leds/lcd-backlight/brightness", "0");
     set_indicator_leds(0);
     if (fb->fd >= 0) ioctl(fb->fd, FBIOBLANK, FB_BLANK_POWERDOWN);
     set_cpu_governor("powersave");
-    while (1) {
-        UiButton b = poll_button(in_fds, in_cnt);
-        if (b == UI_POWER) break;
-        usleep(50000);
+
+    int pfd = open("/sys/power/state", O_WRONLY);
+    int suspended = 0;
+    if (pfd >= 0) {
+        double t0 = mono_now();
+        ssize_t r = write(pfd, "mem", 3);
+        close(pfd);
+        if (r == 3 && (mono_now() - t0) > 0.5) suspended = 1;
     }
+
+    if (!suspended) {
+        while (1) {
+            UiButton b = poll_button(in_fds, in_cnt);
+            if (b == UI_POWER) break;
+            usleep(50000);
+        }
+    } else {
+        usleep(150000);
+        drain_input_events(in_fds, in_cnt);
+    }
+
     set_cpu_governor("performance");
     if (fb->fd >= 0) ioctl(fb->fd, FBIOBLANK, FB_BLANK_UNBLANK);
     write_sysfs("/sys/class/leds/lcd-backlight/brightness", "180");
