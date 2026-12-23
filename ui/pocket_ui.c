@@ -151,6 +151,7 @@ typedef enum {
     SUB_GOL,
     SUB_INPUT_TEST,
     SUB_WIFI,
+    SUB_BT,
     SUB_YOUTUBE,
     SUB_FILES
 } SubView;
@@ -1010,6 +1011,61 @@ static int poll_power_key_only(int in_fds[MAX_EVENTS], int in_cnt, int timeout_m
         }
     }
     return woke;
+}
+
+#define MAX_BT_DEVS 20
+typedef struct {
+    char addr[24];
+    char type[16];
+    char name[48];
+} BtDev;
+
+static BtDev g_bt_devs[MAX_BT_DEVS];
+static int g_bt_count = 0;
+static int g_bt_cursor = 0;
+static char g_bt_state[32] = "OFF";
+static char g_bt_detail[64] = "Bluetooth not started";
+
+static void bt_send_cmd(const char *cmd) {
+    int fd = open("/tmp/rp2_bt_cmd", O_WRONLY | O_NONBLOCK);
+    if (fd >= 0) {
+        (void)write(fd, cmd, strlen(cmd));
+        (void)write(fd, "\n", 1);
+        close(fd);
+    }
+}
+
+static void bt_refresh_state(void) {
+    FILE *f = fopen("/tmp/rp2_bt_state", "r");
+    if (f) {
+        if (fgets(g_bt_state, sizeof(g_bt_state), f)) {
+            char *nl = strpbrk(g_bt_state, "\r\n"); if (nl) *nl = '\0';
+        }
+        if (fgets(g_bt_detail, sizeof(g_bt_detail), f)) {
+            char *nl = strpbrk(g_bt_detail, "\r\n"); if (nl) *nl = '\0';
+        }
+        fclose(f);
+    }
+    g_bt_count = 0;
+    f = fopen("/tmp/rp2_bt_scan", "r");
+    if (f) {
+        char line[128];
+        while (g_bt_count < MAX_BT_DEVS && fgets(line, sizeof(line), f)) {
+            char *nl = strpbrk(line, "\r\n"); if (nl) *nl = '\0';
+            char *p1 = strchr(line, '|');
+            if (!p1) continue;
+            *p1++ = '\0';
+            char *p2 = strchr(p1, '|');
+            if (!p2) continue;
+            *p2++ = '\0';
+            snprintf(g_bt_devs[g_bt_count].addr, sizeof(g_bt_devs[g_bt_count].addr), "%s", line);
+            snprintf(g_bt_devs[g_bt_count].type, sizeof(g_bt_devs[g_bt_count].type), "%s", p1);
+            snprintf(g_bt_devs[g_bt_count].name, sizeof(g_bt_devs[g_bt_count].name), "%s", p2);
+            g_bt_count++;
+        }
+        fclose(f);
+    }
+    if (g_bt_cursor >= g_bt_count) g_bt_cursor = (g_bt_count > 0) ? (g_bt_count - 1) : 0;
 }
 
 static void read_battery_status(int *pct_out, int *charging_out);
@@ -2548,7 +2604,7 @@ int main(void) {
             g_think_frame++;
             need_redraw = 1;
         }
-        if (sub == SUB_INPUT_TEST || (sub == SUB_GOL && g_gol_running)) need_redraw = 1;
+        if (sub == SUB_INPUT_TEST || sub == SUB_BT || (sub == SUB_GOL && g_gol_running)) need_redraw = 1;
         if (now - last_draw >= 5.0) need_redraw = 1;
 
         if (need_redraw) {
@@ -2646,6 +2702,43 @@ int main(void) {
                     fb_fill_rrect(&fb, mx + 12, y, mw - 24, 34, 8, sel ? th->card_hi : th->card);
                     fb_draw_rrect(&fb, mx + 12, y, mw - 24, 34, 8, sel ? th->accent : th->border);
                     fb_draw_hd_text(&fb, &FONT_SM, mx + 24, y + 10, mw - 50, g_ssids[i], sel ? th->text : th->dim);
+                }
+            }
+        } else if (sub == SUB_BT) {
+            bt_refresh_state();
+            draw_ide_chrome(&fb, RAIL_SYS, "U/D: Select   A: Connect   Y: Scan   X: Disconnect   HOME: Back", 1, 0);
+            int mx = 58, mw = fb.width - 70;
+            fb_fill_rrect(&fb, mx, 50, mw, 52, 10, th->card);
+            fb_draw_rrect(&fb, mx, 50, mw, 52, 10, th->border);
+            char stline[96];
+            snprintf(stline, sizeof(stline), "Bluetooth: %s", g_bt_state);
+            const uint8_t *scol = (strcmp(g_bt_state, "CONNECTED") == 0) ? th->ok
+                                : (strcmp(g_bt_state, "SCANNING") == 0 || strcmp(g_bt_state, "CONNECTING") == 0) ? th->accent2
+                                : th->text;
+            fb_draw_hd_text(&fb, &FONT_MD, mx + 14, 57, mw - 28, stline, scol);
+            fb_draw_hd_text(&fb, &FONT_XS, mx + 14, 80, mw - 28, g_bt_detail, th->dim);
+
+            fb_fill_rrect(&fb, mx, 112, mw, 336, 10, th->panel);
+            fb_draw_rrect(&fb, mx, 112, mw, 336, 10, th->border);
+            if (g_bt_count == 0) {
+                const char *empty = (strcmp(g_bt_state, "SCANNING") == 0)
+                    ? "Scanning for nearby Bluetooth controllers and headphones..."
+                    : "No devices found. Put your controller or AirPods in pairing mode and press Y to scan.";
+                fb_draw_hd_wrapped(&fb, &FONT_SM, mx + 18, 134, mw - 36, 220, empty, th->dim, 0);
+            } else {
+                int vis = 7;
+                int start = (g_bt_cursor >= vis) ? (g_bt_cursor - vis + 1) : 0;
+                for (int i = 0; i < vis && (start + i) < g_bt_count; i++) {
+                    int idx = start + i;
+                    int ry = 122 + i * 45;
+                    int sel = (idx == g_bt_cursor);
+                    fb_fill_rrect(&fb, mx + 10, ry, mw - 20, 39, 8, sel ? th->card_hi : th->card);
+                    fb_draw_rrect(&fb, mx + 10, ry, mw - 20, 39, 8, sel ? th->accent : th->border);
+                    fb_draw_hd_text(&fb, &FONT_SM, mx + 22, ry + 5, mw - 140, g_bt_devs[idx].name, sel ? th->text : th->dim);
+                    fb_draw_hd_text(&fb, &FONT_XS, mx + 22, ry + 22, mw - 140, g_bt_devs[idx].addr, th->dim);
+                    fb_fill_rrect(&fb, mx + mw - 96, ry + 9, 76, 21, 6, th->bg);
+                    fb_draw_hd_text(&fb, &FONT_XS, mx + mw - 86, ry + 13, 62, g_bt_devs[idx].type,
+                                    strcmp(g_bt_devs[idx].type, "AUDIO") == 0 ? th->ok : th->accent2);
                 }
             }
         } else if (sub == SUB_YOUTUBE) {
@@ -2883,18 +2976,19 @@ int main(void) {
             fb_draw_hd_text(&fb, &FONT_SM, rx + 36, ly + lh - 40, 128, "A: Open App", th->bg);
         } else if (rail == RAIL_SYS) {
             draw_ide_chrome(&fb, RAIL_SYS, "Left/Right: Select Tile   A: Execute   L1/R1: View", 1, 0);
-            const char *sys_items[5] = { "Wi-Fi", "Files", "Theme", "Reboot", "Power Off" };
-            for (int i = 0; i < 5; i++) {
-                int tx = 58 + i * 114;
+            const char *sys_items[6] = { "Wi-Fi", "Bluetooth", "Files", "Theme", "Reboot", "Power Off" };
+            const uint8_t *sys_icons[6] = { HD_SYS_ICONS[0], ICON_GAMEPAD, HD_SYS_ICONS[1], HD_SYS_ICONS[2], HD_SYS_ICONS[3], HD_SYS_ICONS[4] };
+            for (int i = 0; i < 6; i++) {
+                int tx = 56 + i * 96;
                 int ty = 80;
-                int tw = 106, thh = 104;
+                int tw = 90, thh = 104;
                 int sel = (i == sys_cursor);
                 fb_fill_rrect(&fb, tx, ty, tw, thh, 12, sel ? th->card_hi : th->card);
                 fb_draw_rrect(&fb, tx, ty, tw, thh, 12, sel ? th->accent : th->border);
-                fb_fill_rrect(&fb, tx + 29, ty + 16, 48, 48, 12, sel ? th->accent : th->panel);
-                fb_blit_alpha(&fb, tx + 42, ty + 29, HD_ICON_SZ, HD_ICON_SZ, HD_SYS_ICONS[i], sel ? th->bg : th->text);
-                int lw = hd_text_width(&FONT_SM, sys_items[i]);
-                fb_draw_hd_text(&fb, &FONT_SM, tx + (tw - lw) / 2, ty + 74, tw - 10, sys_items[i], sel ? th->text : th->dim);
+                fb_fill_rrect(&fb, tx + 21, ty + 16, 48, 48, 12, sel ? th->accent : th->panel);
+                fb_blit_alpha(&fb, tx + 34, ty + 29, HD_ICON_SZ, HD_ICON_SZ, sys_icons[i], sel ? th->bg : th->text);
+                int lw = hd_text_width(&FONT_XS, sys_items[i]);
+                fb_draw_hd_text(&fb, &FONT_XS, tx + (tw - lw) / 2, ty + 76, tw - 6, sys_items[i], sel ? th->text : th->dim);
             }
 
             int mx = 72, mw = fb.width - 96;
@@ -3062,6 +3156,23 @@ int main(void) {
                     }
                 }
             }
+        } else if (sub == SUB_BT) {
+            if (b == UI_Y) {
+                bt_send_cmd("scan");
+            } else if (b == UI_X) {
+                bt_send_cmd("disconnect");
+            } else if (g_bt_count > 0) {
+                if (b == UI_UP) g_bt_cursor = (g_bt_cursor + g_bt_count - 1) % g_bt_count;
+                else if (b == UI_DOWN) g_bt_cursor = (g_bt_cursor + 1) % g_bt_count;
+                else if (b == UI_A || b == UI_START) {
+                    char cmd[128];
+                    snprintf(cmd, sizeof(cmd), "connect %s %s %s",
+                             g_bt_devs[g_bt_cursor].addr,
+                             g_bt_devs[g_bt_cursor].type,
+                             g_bt_devs[g_bt_cursor].name);
+                    bt_send_cmd(cmd);
+                }
+            }
         } else if (sub == SUB_YOUTUBE) {
             if (b == UI_Y) yt_search(&fb, in_fds, in_cnt, g_yt_query);
             else if (b == UI_X || b == UI_SELECT) {
@@ -3195,14 +3306,15 @@ int main(void) {
             }
         } else if (rail == RAIL_SYS) {
             if (b == UI_Y) g_theme_idx = 1 - g_theme_idx;
-            else if (b == UI_LEFT || b == UI_UP) sys_cursor = (sys_cursor + 4) % 5;
-            else if (b == UI_RIGHT || b == UI_DOWN) sys_cursor = (sys_cursor + 1) % 5;
+            else if (b == UI_LEFT || b == UI_UP) sys_cursor = (sys_cursor + 5) % 6;
+            else if (b == UI_RIGHT || b == UI_DOWN) sys_cursor = (sys_cursor + 1) % 6;
             else if (b == UI_A || b == UI_START) {
                 if (sys_cursor == 0) { wifi_scan_networks(); sub = SUB_WIFI; }
-                else if (sys_cursor == 1) { scan_files(); sub = SUB_FILES; }
-                else if (sys_cursor == 2) g_theme_idx = 1 - g_theme_idx;
-                else if (sys_cursor == 3) { sync(); reboot(RB_AUTOBOOT); }
-                else if (sys_cursor == 4) { sync(); reboot(RB_POWER_OFF); }
+                else if (sys_cursor == 1) { bt_refresh_state(); bt_send_cmd("scan"); sub = SUB_BT; }
+                else if (sys_cursor == 2) { scan_files(); sub = SUB_FILES; }
+                else if (sys_cursor == 3) g_theme_idx = 1 - g_theme_idx;
+                else if (sys_cursor == 4) { sync(); reboot(RB_AUTOBOOT); }
+                else if (sys_cursor == 5) { sync(); reboot(RB_POWER_OFF); }
             }
         }
     }

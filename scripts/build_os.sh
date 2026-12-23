@@ -135,6 +135,10 @@ EOF
     cp /work/build/pocket-ui /work/build/staging/usr/bin/pocket-ui
     cp /work/build/rp2-llm /work/build/staging/usr/bin/rp2-llm
     cp /work/build/rp2-wmt-init /work/build/staging/usr/bin/rp2-wmt-init
+    if [ -x /work/build/rp2-bt ]; then
+      cp /work/build/rp2-bt /work/build/staging/usr/bin/rp2-bt
+      chmod 755 /work/build/staging/usr/bin/rp2-bt
+    fi
     cp /work/build/rp2-retro /work/build/staging/usr/bin/rp2-retro
     chmod 755 /work/build/staging/usr/bin/rp2-retro
     if [ -f /work/build/fceumm_libretro.so ]; then

@@ -130,6 +130,7 @@ static int g_rp2_ready = 0;
 static int g_ev_fds[8];
 static int g_ev_cnt = 0;
 static int16_t g_joy[16];
+static int16_t g_ev_joy[16];
 static int g_quit = 0;
 static int g_open_menu = 0;
 static int g_home_prev = 0;
@@ -389,6 +390,13 @@ static void init_input(void) {
 
 static void start_audio(int rate) {
     if (g_shot_mode || rate <= 0) return;
+    if (access("/tmp/rp2_bt_audio", W_OK) == 0) {
+        int bfd = open("/tmp/rp2_bt_audio", O_WRONLY | O_NONBLOCK);
+        if (bfd >= 0) {
+            g_aud_fd = bfd;
+            return;
+        }
+    }
     if (access("/dev/snd/pcmC0D0p", F_OK) != 0 || access("/usr/bin/aplay", X_OK) != 0) return;
     int pfd[2];
     if (pipe(pfd) != 0) return;
@@ -645,17 +653,48 @@ static void input_poll_cb(void) {
     for (int i = 0; i < g_ev_cnt; i++) {
         struct input_event ev;
         while (read(g_ev_fds[i], &ev, sizeof(ev)) == (ssize_t)sizeof(ev)) {
-            if (ev.type == EV_KEY && (ev.value == 1 || ev.value == 2)) {
-                if (ev.code == KEY_HOME || ev.code == KEY_ESC) g_open_menu = 1;
-                else if (ev.code == KEY_VOLUMEUP) {
-                    if (g_vol < 15) g_vol++;
-                    save_vol_state();
-                } else if (ev.code == KEY_VOLUMEDOWN || ev.code == KEY_BACK) {
-                    if (g_vol > 0) g_vol--;
-                    save_vol_state();
+            if (ev.type == EV_KEY) {
+                int16_t v = (ev.value != 0) ? 1 : 0;
+                if (ev.code == BTN_EAST) g_ev_joy[RETRO_DEVICE_ID_JOYPAD_A] = v;
+                else if (ev.code == BTN_SOUTH) g_ev_joy[RETRO_DEVICE_ID_JOYPAD_B] = v;
+                else if (ev.code == BTN_NORTH) g_ev_joy[RETRO_DEVICE_ID_JOYPAD_X] = v;
+                else if (ev.code == BTN_WEST) g_ev_joy[RETRO_DEVICE_ID_JOYPAD_Y] = v;
+                else if (ev.code == BTN_TL) g_ev_joy[RETRO_DEVICE_ID_JOYPAD_L] = v;
+                else if (ev.code == BTN_TR) g_ev_joy[RETRO_DEVICE_ID_JOYPAD_R] = v;
+                else if (ev.code == BTN_SELECT) g_ev_joy[RETRO_DEVICE_ID_JOYPAD_SELECT] = v;
+                else if (ev.code == BTN_START) g_ev_joy[RETRO_DEVICE_ID_JOYPAD_START] = v;
+                else if (ev.code == BTN_DPAD_UP) g_ev_joy[RETRO_DEVICE_ID_JOYPAD_UP] = v;
+                else if (ev.code == BTN_DPAD_DOWN) g_ev_joy[RETRO_DEVICE_ID_JOYPAD_DOWN] = v;
+                else if (ev.code == BTN_DPAD_LEFT) g_ev_joy[RETRO_DEVICE_ID_JOYPAD_LEFT] = v;
+                else if (ev.code == BTN_DPAD_RIGHT) g_ev_joy[RETRO_DEVICE_ID_JOYPAD_RIGHT] = v;
+                else if (ev.value == 1) {
+                    if (ev.code == KEY_HOME || ev.code == KEY_ESC || ev.code == BTN_MODE) g_open_menu = 1;
+                    else if (ev.code == BTN_TR2 && g_ff_idx < 3) g_ff_idx++;
+                    else if (ev.code == BTN_TL2 && g_ff_idx > 0) g_ff_idx--;
+                    else if (ev.code == KEY_VOLUMEUP) {
+                        if (g_vol < 15) g_vol++;
+                        save_vol_state();
+                    } else if (ev.code == KEY_VOLUMEDOWN || ev.code == KEY_BACK) {
+                        if (g_vol > 0) g_vol--;
+                        save_vol_state();
+                    }
+                } else if (ev.value == 2) {
+                    if (ev.code == KEY_VOLUMEUP) { if (g_vol < 15) g_vol++; save_vol_state(); }
+                    else if (ev.code == KEY_VOLUMEDOWN || ev.code == KEY_BACK) { if (g_vol > 0) g_vol--; save_vol_state(); }
+                }
+            } else if (ev.type == EV_ABS) {
+                if (ev.code == ABS_HAT0X) {
+                    g_ev_joy[RETRO_DEVICE_ID_JOYPAD_LEFT] = (ev.value < 0) ? 1 : 0;
+                    g_ev_joy[RETRO_DEVICE_ID_JOYPAD_RIGHT] = (ev.value > 0) ? 1 : 0;
+                } else if (ev.code == ABS_HAT0Y) {
+                    g_ev_joy[RETRO_DEVICE_ID_JOYPAD_UP] = (ev.value < 0) ? 1 : 0;
+                    g_ev_joy[RETRO_DEVICE_ID_JOYPAD_DOWN] = (ev.value > 0) ? 1 : 0;
                 }
             }
         }
+    }
+    for (int i = 0; i < 16; i++) {
+        if (g_ev_joy[i]) g_joy[i] = 1;
     }
 }
 

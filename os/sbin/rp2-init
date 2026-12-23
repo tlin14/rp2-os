@@ -21,6 +21,7 @@ fi
 chmod 666 /dev/ptmx /dev/null /dev/zero 2>/dev/null || true
 [ -e /dev/retroid_input ] || mknod -m 660 /dev/retroid_input c 241 0
 [ -e /dev/stpwmt ] || mknod -m 660 /dev/stpwmt c 190 0
+[ -e /dev/stpbt ] || mknod -m 666 /dev/stpbt c 192 0
 [ -e /dev/wmtWifi ] || mknod -m 660 /dev/wmtWifi c 153 0
 
 if [ -d /sys/class/android_usb/android0 ] && [ -x /usr/bin/adbd ]; then
@@ -68,6 +69,10 @@ echo 3 > /proc/sys/vm/drop_caches 2>/dev/null || true
 
 if [ -x /usr/bin/rp2-wmt-init ] && [ -e /dev/wmtdetect ]; then
   /usr/bin/rp2-wmt-init >/dev/null 2>&1 || true
+fi
+
+if [ -x /usr/bin/rp2-bt ] && [ -e /dev/stpbt ]; then
+  /usr/bin/rp2-bt >/dev/null 2>&1 &
 fi
 
 if [ -x /usr/bin/rp2-audio ]; then

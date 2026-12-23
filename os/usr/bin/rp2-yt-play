@@ -33,7 +33,11 @@ case "$MODE" in
     SEEK="${2:-0}"
     AUD_SRC="/tmp/yt_aud.m4a"
     [ -s "$AUD_SRC" ] || AUD_SRC="/tmp/yt_vid.mp4"
-    if [ -e /dev/snd/pcmC0D0p ] && [ -x /usr/bin/aplay ] && [ -s "$AUD_SRC" ]; then
+    if [ -p /tmp/rp2_bt_audio ] && [ -s "$AUD_SRC" ]; then
+      (
+        /usr/bin/ffmpeg -nostdin -loglevel quiet -ss "$SEEK" -i "$AUD_SRC" -vn -ac 2 -ar 44100 -f s16le /tmp/rp2_bt_audio 2>/dev/null
+      ) &
+    elif [ -e /dev/snd/pcmC0D0p ] && [ -x /usr/bin/aplay ] && [ -s "$AUD_SRC" ]; then
       (
         /usr/bin/ffmpeg -nostdin -loglevel quiet -ss "$SEEK" -i "$AUD_SRC" -vn -ac 2 -ar 44100 -f s16le pipe:1 \
           | /usr/bin/aplay -q -D hw:0,0 -f S16_LE -r 44100 -c 2 -t raw 2>/dev/null
