@@ -1,5 +1,6 @@
 #include <errno.h>
 #include <fcntl.h>
+#include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -16,6 +17,46 @@
 #define WMT_IOC_MAGIC 0xa0
 #define WMT_IOCTL_SET_PATCH_NAME _IOW(WMT_IOC_MAGIC, 4, char *)
 #define WMT_IOCTL_SET_STP_MODE   _IOW(WMT_IOC_MAGIC, 5, int)
+#define WMT_IOCTL_SET_PATCH_NUM  _IOW(WMT_IOC_MAGIC, 14, int)
+#define WMT_IOCTL_SET_PATCH_INFO _IOW(WMT_IOC_MAGIC, 15, char *)
+
+typedef struct {
+    uint32_t dowloadSeq;
+    uint8_t addRess[4];
+    char patchName[256];
+} WmtPatchInfo;
+
+static void send_patch_table(int sfd) {
+    static const char *FILES[2] = {
+        "ROMv2_lm_patch_1_1_hdr.bin",
+        "ROMv2_lm_patch_1_0_hdr.bin"
+    };
+    WmtPatchInfo infos[2];
+    int count = 0;
+    for (int i = 0; i < 2; i++) {
+        char path[256];
+        snprintf(path, sizeof(path), "/etc/firmware/%s", FILES[i]);
+        int pfd = open(path, O_RDONLY);
+        if (pfd < 0) continue;
+        uint8_t hdr[32];
+        ssize_t n = read(pfd, hdr, sizeof(hdr));
+        close(pfd);
+        if (n < 28) continue;
+        memset(&infos[count], 0, sizeof(infos[count]));
+        infos[count].dowloadSeq = (uint32_t)(hdr[24] & 0x0f);
+        if (infos[count].dowloadSeq == 0) infos[count].dowloadSeq = (uint32_t)(count + 1);
+        memcpy(infos[count].addRess, hdr + 24, 4);
+        infos[count].addRess[0] = 0;
+        snprintf(infos[count].patchName, sizeof(infos[count].patchName), "/etc/firmware/%s", FILES[i]);
+        count++;
+    }
+    if (count > 0) {
+        ioctl(sfd, WMT_IOCTL_SET_PATCH_NUM, count);
+        for (int i = 0; i < count; i++) {
+            ioctl(sfd, WMT_IOCTL_SET_PATCH_INFO, &infos[i]);
+        }
+    }
+}
 
 int main(void) {
     int chip = 0x6580;
@@ -34,14 +75,28 @@ int main(void) {
 
     int sfd = open("/dev/stpwmt", O_RDWR);
     if (sfd >= 0) {
-        char patch[256] = "ROMv2_lm_patch_1_1_hdr.bin";
+        char patch[256] = "/etc/firmware/ROMv2_lm_patch_1_1_hdr.bin";
         ioctl(sfd, WMT_IOCTL_SET_PATCH_NAME, patch);
-        ioctl(sfd, WMT_IOCTL_SET_STP_MODE, (2 << 4) | 4);
+        ioctl(sfd, WMT_IOCTL_SET_STP_MODE, (2 << 4) | 3);
+        send_patch_table(sfd);
 
         pid_t pid = fork();
         if (pid == 0) {
             setsid();
-            while (1) pause();
+            char buf[256];
+            while (1) {
+                ssize_t n = read(sfd, buf, sizeof(buf) - 1);
+                if (n > 0) {
+                    buf[n] = '\0';
+                    if (strstr(buf, "srh_patch") != NULL) {
+                        send_patch_table(sfd);
+                    }
+                    ssize_t w = write(sfd, "ok", 2);
+                    (void)w;
+                } else {
+                    usleep(50000);
+                }
+            }
         }
         close(sfd);
     }
