@@ -1380,20 +1380,13 @@ static int yt_play_video(Framebuffer *fb, int in_fds[MAX_EVENTS], int in_cnt, co
 
     pid_t pid = fork();
     if (pid == 0) {
+        setpgid(0, 0);
         close(pipefd[0]);
         dup2(pipefd[1], STDOUT_FILENO);
         close(pipefd[1]);
         int devnull = open("/dev/null", O_WRONLY);
         if (devnull >= 0) { dup2(devnull, STDERR_FILENO); close(devnull); }
-        execl("/usr/bin/ffmpeg", "ffmpeg",
-              "-nostdin", "-loglevel", "quiet",
-              "-reconnect", "1", "-reconnect_streamed", "1",
-              "-user_agent", "com.google.ios.youtube/20.10.4 (iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X;)",
-              "-i", url,
-              "-an",
-              "-vf", "scale=640:480:force_original_aspect_ratio=decrease,pad=640:480:(ow-iw)/2:(oh-ih)/2,fps=15",
-              "-pix_fmt", "rgba", "-f", "rawvideo", "pipe:1",
-              (char *)NULL);
+        execl("/usr/bin/rp2-yt-play", "rp2-yt-play", url, (char *)NULL);
         _exit(127);
     }
     close(pipefd[1]);
@@ -1417,6 +1410,8 @@ static int yt_play_video(Framebuffer *fb, int in_fds[MAX_EVENTS], int in_cnt, co
     int spin = 0;
     int next_random = 0;
     int running = 1;
+    struct timespec last_ft;
+    clock_gettime(CLOCK_MONOTONIC, &last_ft);
 
     while (running) {
         UiButton b = poll_button(in_fds, in_cnt);
@@ -1461,6 +1456,11 @@ static int yt_play_video(Framebuffer *fb, int in_fds[MAX_EVENTS], int in_cnt, co
                 fb_draw_hd_text(fb, &FONT_XS, fb->width - 220, fb->height - 23, 210, "B: Stop  |  R1: Random  |  A: HUD", th->accent2);
             }
             fb_present(fb);
+            struct timespec now_ft;
+            clock_gettime(CLOCK_MONOTONIC, &now_ft);
+            long el_us = (now_ft.tv_sec - last_ft.tv_sec) * 1000000L + (now_ft.tv_nsec - last_ft.tv_nsec) / 1000L;
+            if (el_us < 66000L) usleep((useconds_t)(66000L - el_us));
+            clock_gettime(CLOCK_MONOTONIC, &last_ft);
         } else if (frames == 0) {
             if ((spin % 8) == 0) {
                 fb_fill_rect_rgb(fb, 0, 0, fb->width, fb->height, black);
@@ -1470,6 +1470,11 @@ static int yt_play_video(Framebuffer *fb, int in_fds[MAX_EVENTS], int in_cnt, co
                 draw_thinking_dots(fb, 32, 256, spin / 8, th->accent, th->border);
                 fb_draw_hd_text(fb, &FONT_XS, 32, fb->height - 32, fb->width - 64, "B: Stop   |   R1 / START: Random Video", th->dim);
                 fb_present(fb);
+            struct timespec now_ft;
+            clock_gettime(CLOCK_MONOTONIC, &now_ft);
+            long el_us = (now_ft.tv_sec - last_ft.tv_sec) * 1000000L + (now_ft.tv_nsec - last_ft.tv_nsec) / 1000L;
+            if (el_us < 66000L) usleep((useconds_t)(66000L - el_us));
+            clock_gettime(CLOCK_MONOTONIC, &last_ft);
             }
             spin++;
             usleep(12000);
@@ -1480,9 +1485,9 @@ static int yt_play_video(Framebuffer *fb, int in_fds[MAX_EVENTS], int in_cnt, co
 
     free(frame_buf);
     close(pipefd[0]);
-    kill(pid, SIGTERM);
+    kill(-pid, SIGTERM);
     usleep(50000);
-    kill(pid, SIGKILL);
+    kill(-pid, SIGKILL);
     waitpid(pid, NULL, 0);
     return next_random;
 }

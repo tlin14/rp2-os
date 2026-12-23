@@ -98,6 +98,8 @@ docker run --rm --platform=linux/arm/v7 \
     chmod 755 /work/build/staging/etc/udhcpc/default.script
     cp /work/os/usr/bin/rp2-wifi /work/build/staging/usr/bin/rp2-wifi
     chmod 755 /work/build/staging/usr/bin/rp2-wifi
+    cp /work/os/usr/bin/rp2-yt-play /work/build/staging/usr/bin/rp2-yt-play
+    chmod 755 /work/build/staging/usr/bin/rp2-yt-play
 
     # Build tiny setuid-root helper so adb shell (uid 2000) can write to /mnt/sd and reboot
     cat <<'EOF' > /tmp/rp2_su.c

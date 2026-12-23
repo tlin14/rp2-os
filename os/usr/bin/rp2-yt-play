@@ -1,0 +1,17 @@
+#!/bin/sh
+URL="$1"
+[ -n "$URL" ] || exit 1
+UA="com.google.ios.youtube/20.10.4 (iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X;)"
+
+(
+  off=0
+  chunk=524288
+  while true; do
+    end=$((off + chunk - 1))
+    /usr/bin/curl -fsSL --max-time 15 -r "${off}-${end}" -A "$UA" "$URL" 2>/dev/null || break
+    off=$((off + chunk))
+  done
+) | exec /usr/bin/ffmpeg -nostdin -loglevel quiet \
+  -i pipe:0 -an \
+  -vf "scale=640:480:force_original_aspect_ratio=decrease,pad=640:480:(ow-iw)/2:(oh-ih)/2,fps=15" \
+  -pix_fmt rgba -f rawvideo pipe:1
