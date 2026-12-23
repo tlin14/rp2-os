@@ -1,0 +1,66 @@
+#!/bin/sh
+
+export PATH=/usr/local/bin:/usr/bin:/bin:/sbin
+export HOME=/root
+
+exec >> /mnt/sd/rp2os/boot.log 2>&1
+echo "[rp2-init] Starting PocketOS userspace..."
+mkdir -p /tmp /run /root /var/log /mnt/internal
+mount -t tmpfs tmpfs /tmp 2>/dev/null || true
+chmod 1777 /tmp 2>/dev/null || true
+mount -t tmpfs tmpfs /run 2>/dev/null || true
+
+if [ -b /dev/mmcblk0p24 ]; then
+  mount -t ext4 -o rw /dev/mmcblk0p24 /mnt/internal 2>&1 || true
+fi
+
+if [ ! -e /dev/fb0 ] && [ -e /dev/graphics/fb0 ]; then
+  ln -s /dev/graphics/fb0 /dev/fb0
+fi
+[ -e /dev/ptmx ] || mknod -m 666 /dev/ptmx c 5 2
+chmod 666 /dev/ptmx /dev/null /dev/zero 2>/dev/null || true
+[ -e /dev/retroid_input ] || mknod -m 660 /dev/retroid_input c 241 0
+
+if [ -d /sys/class/android_usb/android0 ] && [ -x /usr/bin/adbd ]; then
+  mkdir -p /dev/usb-ffs /dev/usb-ffs/adb /dev/pts
+  chown 2000:2000 /dev/usb-ffs /dev/usb-ffs/adb 2>/dev/null || true
+  chmod 770 /dev/usb-ffs /dev/usb-ffs/adb 2>/dev/null || true
+  chmod 666 /dev/android_adb /dev/android_adb_enable 2>/dev/null || true
+  mount -t devpts devpts /dev/pts 2>&1 || true
+  mount -t functionfs -o uid=2000,gid=2000 adb /dev/usb-ffs/adb 2>&1 || true
+  echo 0 > /sys/class/android_usb/android0/enable 2>&1 || true
+  echo POCKETOS01 > /sys/class/android_usb/android0/iSerial 2>&1 || true
+  echo 0E8D > /sys/class/android_usb/android0/idVendor 2>&1 || true
+  echo 201C > /sys/class/android_usb/android0/idProduct 2>&1 || true
+  echo adb > /sys/class/android_usb/android0/f_ffs/aliases 2>&1 || true
+  echo adb > /sys/class/android_usb/android0/functions 2>&1 || true
+  echo 1 > /sys/class/android_usb/android0/enable 2>&1 || true
+  /usr/bin/adbd > /mnt/sd/rp2os/adbd.log 2>&1 &
+  sleep 1
+  echo "[rp2-init] USB Cable Deploy Mode (adbd) status:"
+  ls -la /dev/usb-ffs/adb 2>&1 || true
+  echo "[rp2-init] android0 enable=$(cat /sys/class/android_usb/android0/enable 2>/dev/null) functions=$(cat /sys/class/android_usb/android0/functions 2>/dev/null)"
+  ps | grep adb 2>&1 || true
+fi
+
+(while true; do
+  if [ -f /tmp/.rp2_reboot ]; then
+    rm -f /tmp/.rp2_reboot
+    sync
+    reboot -f
+  fi
+  sleep 1
+done) &
+
+printf '\033[?25l' > /dev/tty0 2>/dev/null || true
+
+for gov in /sys/devices/system/cpu/cpu*/cpufreq/scaling_governor; do
+  [ -w "$gov" ] && echo performance > "$gov" 2>/dev/null || true
+done
+
+echo 3 > /proc/sys/vm/drop_caches 2>/dev/null || true
+
+while true; do
+  /usr/bin/pocket-ui
+  sleep 1
+done

@@ -1,0 +1,102 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+ROOT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
+mkdir -p "$ROOT_DIR/build"
+
+echo "=== Running ARMv7 OS build inside Docker (rp2os-builder) ==="
+docker run --rm --platform=linux/arm/v7 \
+  -v "$ROOT_DIR:/work" \
+  rp2os-builder \
+  sh -euc '
+    mkdir -p /work/build/staging /work/build/initramfs_root
+
+    echo "--- [1/4] Cloning & compiling llama.cpp (static ARMv7 Cortex-A7 NEON) ---"
+    if [ ! -d /work/build/llama.cpp ]; then
+      git clone --depth 1 https://github.com/ggml-org/llama.cpp.git /work/build/llama.cpp
+    fi
+
+    cmake -S /work/build/llama.cpp -B /work/build/llama-build -G Ninja \
+      -DCMAKE_BUILD_TYPE=Release \
+      -DBUILD_SHARED_LIBS=OFF \
+      -DLLAMA_BUILD_TESTS=OFF \
+      -DLLAMA_BUILD_EXAMPLES=OFF \
+      -DLLAMA_BUILD_SERVER=OFF \
+      -DLLAMA_CURL=OFF \
+      -DGGML_NATIVE=OFF \
+      -DGGML_OPENMP=OFF \
+      -DGGML_VULKAN=OFF \
+      -DCMAKE_C_FLAGS="-mcpu=cortex-a7 -mfpu=neon-vfpv4 -mfloat-abi=hard -O3" \
+      -DCMAKE_CXX_FLAGS="-mcpu=cortex-a7 -mfpu=neon-vfpv4 -mfloat-abi=hard -O3" \
+      -DCMAKE_EXE_LINKER_FLAGS="-static"
+
+    cmake --build /work/build/llama-build --target llama-completion -j"$(nproc)"
+    cp /work/build/llama-build/bin/llama-completion /work/build/llama-cli
+    strip /work/build/llama-cli
+
+    echo "--- [2/4] Compiling pocket-ui (static ARMv7 framebuffer UI) ---"
+    gcc -static -O2 -Wall -Wextra \
+      -mcpu=cortex-a7 -mfpu=neon-vfpv4 -mfloat-abi=hard \
+      /work/ui/pocket_ui.c -o /work/build/pocket-ui
+    strip /work/build/pocket-ui
+
+    echo "--- [3/4] Building initramfs.cpio.gz ---"
+    rm -rf /work/build/initramfs_root/*
+    mkdir -p /work/build/initramfs_root/bin /work/build/initramfs_root/proc \
+             /work/build/initramfs_root/sys /work/build/initramfs_root/dev \
+             /work/build/initramfs_root/mnt/sd /work/build/initramfs_root/newroot
+    cp /bin/busybox.static /work/build/initramfs_root/bin/busybox
+    chmod 755 /work/build/initramfs_root/bin/busybox
+    cp /work/initramfs/init /work/build/initramfs_root/init
+    chmod 755 /work/build/initramfs_root/init
+
+    (cd /work/build/initramfs_root && find . | cpio -H newc -o | gzip -9 > /work/build/initramfs.cpio.gz)
+
+    echo "--- [4/4] Building rootfs.ext4 (64 MB minimal Linux OS image) ---"
+    rm -rf /work/build/staging/*
+    mkdir -p /work/build/staging/bin /work/build/staging/sbin \
+             /work/build/staging/usr/bin /work/build/staging/system/bin \
+             /work/build/staging/proc /work/build/staging/sys \
+             /work/build/staging/dev /work/build/staging/tmp \
+             /work/build/staging/run /work/build/staging/root \
+             /work/build/staging/mnt/sd /work/build/staging/etc
+
+    cp /bin/busybox.static /work/build/staging/bin/busybox
+    chmod 755 /work/build/staging/bin/busybox
+    for cmd in sh ls cat cp mv rm mkdir rmdir touch head tail wc uname id mount umount echo sleep grep ps free top df vi sync reboot poweroff dmesg chmod chown ln; do
+      ln -sf busybox "/work/build/staging/bin/$cmd"
+    done
+    ln -sf /bin/busybox /work/build/staging/sbin/switch_root
+    ln -sf /bin/sh /work/build/staging/sbin/sh
+    ln -sf /bin/sh /work/build/staging/system/bin/sh
+
+    # Build tiny setuid-root helper so adb shell (uid 2000) can write to /mnt/sd and reboot
+    cat <<'EOF' > /tmp/rp2_su.c
+#include <unistd.h>
+int main(int argc, char **argv) {
+    if (argc < 2) return 1;
+    setgid(0); setuid(0);
+    execvp(argv[1], argv + 1);
+    return 127;
+}
+EOF
+    gcc -O2 -static /tmp/rp2_su.c -o /work/build/staging/usr/bin/rp2-su
+    chmod 4755 /work/build/staging/usr/bin/rp2-su
+
+    cp /work/os/sbin/rp2-init /work/build/staging/sbin/rp2-init
+    chmod 755 /work/build/staging/sbin/rp2-init
+    if [ -f /work/os/usr/bin/adbd ]; then
+      cp /work/os/usr/bin/adbd /work/build/staging/usr/bin/adbd
+      chmod 755 /work/build/staging/usr/bin/adbd
+    fi
+    cp /work/build/pocket-ui /work/build/staging/usr/bin/pocket-ui
+    cp /work/build/llama-cli /work/build/staging/usr/bin/llama-cli
+    echo "rp2os" > /work/build/staging/etc/hostname
+
+    rm -f /work/build/rootfs.ext4
+    # Disable modern ext4 features (metadata_csum/64bit/orphan_file) unsupported by Linux 3.18
+    mke2fs -t ext4 -O ^metadata_csum,^64bit,^orphan_file -d /work/build/staging -L RP2OS -m 0 /work/build/rootfs.ext4 64M
+
+    echo "=== Build Complete ==="
+    ls -lh /work/build/llama-cli /work/build/pocket-ui /work/build/initramfs.cpio.gz /work/build/rootfs.ext4
+  '
