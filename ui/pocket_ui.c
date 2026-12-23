@@ -1021,6 +1021,7 @@ static void enter_sleep_mode(Framebuffer *fb, int in_fds[MAX_EVENTS], int in_cnt
     drain_input_events(in_fds, in_cnt);
 
     int allow_mem = 1;
+    int did_mem = 0;
     while (1) {
         if (allow_mem) {
             int pfd = open("/sys/power/state", O_WRONLY);
@@ -1029,6 +1030,7 @@ static void enter_sleep_mode(Framebuffer *fb, int in_fds[MAX_EVENTS], int in_cnt
                 ssize_t r = write(pfd, "mem", 3);
                 close(pfd);
                 if (r == 3 && (mono_now() - t0) > 0.3) {
+                    did_mem = 1;
                     if (poll_power_key_only(in_fds, in_cnt, 180)) break;
                     continue;
                 }
@@ -1044,6 +1046,11 @@ static void enter_sleep_mode(Framebuffer *fb, int in_fds[MAX_EVENTS], int in_cnt
     if (fb->fd >= 0) ioctl(fb->fd, FBIOBLANK, FB_BLANK_UNBLANK);
     write_sysfs("/sys/class/leds/lcd-backlight/brightness", "180");
     set_indicator_leds(1);
+    if (did_mem) {
+        write_sysfs("/sys/class/android_usb/android0/enable", "0");
+        usleep(120000);
+        write_sysfs("/sys/class/android_usb/android0/enable", "1");
+    }
 }
 
 static void scan_models_in(const char *dir_path, const char *loc_tag, int want_rp2m) {
@@ -2523,14 +2530,22 @@ int main(void) {
     int focus_main = 0;
     int sys_cursor = 0;
     int tick = 0;
+    int need_redraw = 1;
+    double last_draw = 0.0;
 
     while (1) {
         const Theme *th = &THEMES[g_theme_idx];
-        if ((tick++ % 5) == 0) sample_load();
+        double now = mono_now();
         if (g_pgen_fd >= 0) {
             poll_prompt_gen();
             g_think_frame++;
+            need_redraw = 1;
         }
+        if (sub == SUB_INPUT_TEST || (sub == SUB_GOL && g_gol_running)) need_redraw = 1;
+        if (now - last_draw >= 5.0) need_redraw = 1;
+
+        if (need_redraw) {
+        if ((tick++ % 5) == 0) sample_load();
 
         if (sub == SUB_AI_OSK) {
             draw_ide_chrome(&fb, RAIL_AI, "Arrows: Move   A: Insert/Word   B: Del   X: Space   Start: Send", 1, 0);
@@ -2914,20 +2929,26 @@ int main(void) {
         }
 
         fb_present(&fb);
+        need_redraw = 0;
+        last_draw = mono_now();
+        }
 
         UiButton b = poll_retroid_gpio();
         if (b == UI_NONE) b = poll_button(in_fds, in_cnt);
         if (sub == SUB_GOL && g_gol_running && b == UI_NONE) {
             gol_step();
+            need_redraw = 1;
             if (g_gol_delay_ms > 100) usleep((useconds_t)(g_gol_delay_ms - 100) * 1000u);
             continue;
         }
         if (sub == SUB_YOUTUBE && g_yt_count == 0 && !g_yt_autoloaded && net_link_state() > 0) {
             g_yt_autoloaded = 1;
             yt_search(&fb, in_fds, in_cnt, g_yt_query);
+            need_redraw = 1;
         }
 
         if (b == UI_NONE) continue;
+        need_redraw = 1;
 
         if (b == UI_POWER && sub != SUB_INPUT_TEST) {
             enter_sleep_mode(&fb, in_fds, in_cnt);
