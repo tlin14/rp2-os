@@ -1362,7 +1362,8 @@ static void yt_load_thumb(const char *video_id) {
 
 static void yt_search(Framebuffer *fb, int in_fds[MAX_EVENTS], int in_cnt, const char *query) {
     const Theme *th = &THEMES[g_theme_idx];
-    snprintf(g_yt_query, sizeof(g_yt_query), "%s", query);
+    if (query != g_yt_query) snprintf(g_yt_query, sizeof(g_yt_query), "%s", query);
+    query = g_yt_query;
     g_yt_count = 0;
     g_yt_cursor = 0;
     g_yt_thumb_ready = 0;
