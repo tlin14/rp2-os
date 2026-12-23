@@ -615,7 +615,7 @@ static void fb_draw_hd_wrapped(Framebuffer *fb, const HdFont *font, int x, int y
 static void fb_present(Framebuffer *fb) {
     if (fb->headless || !fb->mem || fb->fd < 0) return;
     if (fb->hw_mem) memcpy(fb->hw_mem, fb->mem, fb->size);
-    pwrite(fb->fd, fb->mem, fb->size, 0);
+    else (void)pwrite(fb->fd, fb->mem, fb->size, 0);
     fb->vinfo.yoffset = 0;
     fb->vinfo.activate = FB_ACTIVATE_NOW | FB_ACTIVATE_FORCE;
     ioctl(fb->fd, FBIOPAN_DISPLAY, &fb->vinfo);
@@ -775,7 +775,7 @@ static double mono_now(void) {
     return (double)ts.tv_sec + (double)ts.tv_nsec * 1e-9;
 }
 
-static UiButton poll_button(int fds[MAX_EVENTS], int count) {
+static UiButton poll_button_timeout(int fds[MAX_EVENTS], int count, int timeout_us) {
     UiButton gb = poll_retroid_gpio();
     if (gb != UI_NONE) return gb;
 
@@ -792,9 +792,9 @@ static UiButton poll_button(int fds[MAX_EVENTS], int count) {
         FD_SET(fds[i], &rfds);
         if (fds[i] > maxfd) maxfd = fds[i];
     }
-    if (maxfd < 0) { usleep(50000); return UI_NONE; }
+    if (maxfd < 0) { if (timeout_us > 0) usleep((useconds_t)timeout_us); return UI_NONE; }
 
-    struct timeval tv = { 0, 25000 };
+    struct timeval tv = { 0, timeout_us };
     if (select(maxfd + 1, &rfds, NULL, NULL, &tv) <= 0) return UI_NONE;
 
     for (int i = 0; i < count; i++) {
@@ -878,6 +878,14 @@ static void write_sysfs(const char *path, const char *val) {
         (void)write(fd, val, strlen(val));
         close(fd);
     }
+}
+
+static UiButton poll_button(int fds[MAX_EVENTS], int count) {
+    return poll_button_timeout(fds, count, 25000);
+}
+
+static UiButton poll_button_nowait(int fds[MAX_EVENTS], int count) {
+    return poll_button_timeout(fds, count, 0);
 }
 
 static void read_sysfs_str(const char *path, char *buf, size_t sz) {
@@ -1611,12 +1619,12 @@ static int yt_play_video(Framebuffer *fb, int in_fds[MAX_EVENTS], int in_cnt, co
     clock_gettime(CLOCK_MONOTONIC, &last_ft);
 
     while (running) {
-        UiButton b = poll_button(in_fds, in_cnt);
-        if (b == UI_B || b == UI_HOME) { running = 0; break; }
+        UiButton b = poll_button_nowait(in_fds, in_cnt);
+        if (b == UI_B || b == UI_HOME || b == UI_SELECT) { running = 0; break; }
         if (b == UI_R1 || b == UI_START) { next_random = 1; running = 0; break; }
         if (b == UI_A || b == UI_X) show_hud = (show_hud > 0) ? 0 : 75;
 
-        for (int tries = 0; tries < 16; tries++) {
+        for (int tries = 0; tries < 64; tries++) {
             ssize_t n = read(pipefd[0], frame_buf + got, frame_bytes - got);
             if (n > 0) {
                 got += (size_t)n;
@@ -1635,14 +1643,22 @@ static int yt_play_video(Framebuffer *fb, int in_fds[MAX_EVENTS], int in_cnt, co
             got = 0;
             frames++;
             if (fb->bpp == 32 && fb->mem) {
-                for (int y = 0; y < fb->height; y++) {
-                    uint32_t *dst = (uint32_t *)(fb->mem + (size_t)(y + fb->y_off) * (size_t)fb->line_len);
-                    const uint8_t *src = frame_buf + (size_t)y * (size_t)fb->width * 4;
-                    for (int x = 0; x < fb->width; x++) {
-                        uint32_t r = src[x * 4 + 0];
-                        uint32_t g = src[x * 4 + 1];
-                        uint32_t bl = src[x * 4 + 2];
-                        dst[x] = (r << fb->ro) | (g << fb->go) | (bl << fb->bo) | (0xFFu << fb->ao);
+                if (fb->ro == 0 && fb->go == 8 && fb->bo == 16) {
+                    for (int y = 0; y < fb->height; y++) {
+                        memcpy(fb->mem + (size_t)(y + fb->y_off) * (size_t)fb->line_len,
+                               frame_buf + (size_t)y * (size_t)fb->width * 4,
+                               (size_t)fb->width * 4);
+                    }
+                } else {
+                    for (int y = 0; y < fb->height; y++) {
+                        uint32_t *dst = (uint32_t *)(fb->mem + (size_t)(y + fb->y_off) * (size_t)fb->line_len);
+                        const uint8_t *src = frame_buf + (size_t)y * (size_t)fb->width * 4;
+                        for (int x = 0; x < fb->width; x++) {
+                            uint32_t r = src[x * 4 + 0];
+                            uint32_t g = src[x * 4 + 1];
+                            uint32_t bl = src[x * 4 + 2];
+                            dst[x] = (r << fb->ro) | (g << fb->go) | (bl << fb->bo) | (0xFFu << fb->ao);
+                        }
                     }
                 }
             }
@@ -1654,15 +1670,15 @@ static int yt_play_video(Framebuffer *fb, int in_fds[MAX_EVENTS], int in_cnt, co
             }
             fb_present(fb);
             while (running) {
-                UiButton pb = poll_button(in_fds, in_cnt);
+                UiButton pb = poll_button_nowait(in_fds, in_cnt);
                 if (pb == UI_B || pb == UI_HOME || pb == UI_SELECT) { running = 0; break; }
                 if (pb == UI_R1 || pb == UI_START) { next_random = 1; running = 0; break; }
                 if (pb == UI_A || pb == UI_X) show_hud = (show_hud > 0) ? 0 : 75;
                 struct timespec now_ft;
                 clock_gettime(CLOCK_MONOTONIC, &now_ft);
                 long el_us = (now_ft.tv_sec - last_ft.tv_sec) * 1000000L + (now_ft.tv_nsec - last_ft.tv_nsec) / 1000L;
-                if (el_us >= 66000L) break;
-                usleep(8000);
+                if (el_us >= 41000L) break;
+                usleep(4000);
             }
             clock_gettime(CLOCK_MONOTONIC, &last_ft);
         } else if (frames == 0) {
@@ -1674,16 +1690,11 @@ static int yt_play_video(Framebuffer *fb, int in_fds[MAX_EVENTS], int in_cnt, co
                 draw_thinking_dots(fb, 32, 256, spin / 8, th->accent, th->border);
                 fb_draw_hd_text(fb, &FONT_XS, 32, fb->height - 32, fb->width - 64, "B: Stop   |   R1 / START: Random Video", th->dim);
                 fb_present(fb);
-            struct timespec now_ft;
-            clock_gettime(CLOCK_MONOTONIC, &now_ft);
-            long el_us = (now_ft.tv_sec - last_ft.tv_sec) * 1000000L + (now_ft.tv_nsec - last_ft.tv_nsec) / 1000L;
-            if (el_us < 66000L) usleep((useconds_t)(66000L - el_us));
-            clock_gettime(CLOCK_MONOTONIC, &last_ft);
             }
             spin++;
             usleep(12000);
         } else {
-            usleep(4000);
+            usleep(1000);
         }
     }
 
