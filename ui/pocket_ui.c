@@ -195,7 +195,11 @@ static int g_file_cursor = 0;
 static char g_file_preview[2048] = "Select a file from the Explorer sidebar to inspect its contents.";
 
 static char g_last_prompt[256] = "Ready for your prompt";
-static char g_chat_output[4096] = "Offline Agent Workspace ready.\n\nChoose a prompt from the sidebar and press A to run locally, or press X to type a custom prompt.";
+static char g_chat_output[8192] = "Offline Agent Workspace ready.\n\nChoose a prompt from the sidebar and press A to run locally, or press X to type a custom prompt.";
+static char g_prev_context[512] = "";
+static char g_followups[3][96] = { "Explain deeper", "Give an example", "Key takeaways" };
+static int g_followup_idx = 0;
+static int g_has_session = 0;
 static int g_chat_scroll = 0;
 static double g_last_tps = 0.0;
 static int g_is_thinking = 0;
@@ -391,6 +395,67 @@ static void fb_draw_hd_text(Framebuffer *fb, const HdFont *font, int x, int y, i
         }
         cx += g->adv;
     }
+}
+
+static int count_wrapped_lines(const HdFont *font, int max_w, const char *s) {
+    int cx = 0;
+    int lines = 1;
+    while (*s) {
+        if (*s == '\n') {
+            cx = 0;
+            lines++;
+            s++;
+            continue;
+        }
+        const char *word_end = s;
+        int word_w = 0;
+        while (*word_end && *word_end != ' ' && *word_end != '\n') {
+            unsigned char c = (unsigned char)*word_end++;
+            if (c < 32 || c > 126) c = '?';
+            word_w += font->glyphs[c - 32].adv;
+        }
+        if (cx > 0 && cx + word_w > max_w) {
+            cx = 0;
+            lines++;
+        }
+        while (s < word_end) {
+            unsigned char c = (unsigned char)*s++;
+            if (c < 32 || c > 126) c = '?';
+            int adv = font->glyphs[c - 32].adv;
+            if (cx + adv > max_w) {
+                cx = 0;
+                lines++;
+            }
+            cx += adv;
+        }
+        if (*s == ' ') {
+            cx += font->glyphs[0].adv;
+            s++;
+        }
+    }
+    return lines;
+}
+
+static int max_chat_scroll(const Framebuffer *fb) {
+    int mw = fb->width - 230;
+    int total = count_wrapped_lines(&FONT_MD, mw - 28, g_chat_output);
+    int vis = (388 - 180) / FONT_MD.line_h;
+    if (vis < 1) vis = 1;
+    return (total > vis) ? (total - vis) : 0;
+}
+
+static void update_followups(void) {
+    static const char *POOL[] = {
+        "Explain deeper", "Give an example", "Key takeaways",
+        "Simplify this", "Pros and cons", "Next steps",
+        "Show code/math", "Common pitfalls", "Quick quiz me"
+    };
+    int n = (int)(sizeof(POOL) / sizeof(POOL[0]));
+    int base = rand() % n;
+    for (int i = 0; i < 3; i++) {
+        snprintf(g_followups[i], sizeof(g_followups[i]), "%s", POOL[(base + i * 3) % n]);
+    }
+    g_followup_idx = 0;
 }
 
 static void fb_draw_hd_wrapped(Framebuffer *fb, const HdFont *font, int x, int y, int max_w, int max_y,
@@ -1157,34 +1222,48 @@ static void draw_agent_pane(Framebuffer *fb, int cursor, int focus_main) {
 
     int mx = 218, mw = fb->width - 230;
     const char *shown_prompt = (!focus_main && !g_is_thinking) ? g_home_prompts[cursor] : g_last_prompt;
-    fb_fill_rrect(fb, mx, 50, mw, 94, 10, th->card);
-    fb_fill_rrect(fb, mx, 56, 3, 82, 1, th->accent);
-    fb_draw_rrect(fb, mx, 50, mw, 94, 10, !focus_main ? th->accent : th->border);
+    fb_fill_rrect(fb, mx, 50, mw, 90, 10, th->card);
+    fb_fill_rrect(fb, mx, 56, 3, 78, 1, th->accent);
+    fb_draw_rrect(fb, mx, 50, mw, 90, 10, !focus_main ? th->accent : th->border);
     fb_draw_hd_text(fb, &FONT_SM, mx + 14, 56, 180, !focus_main ? "SELECTED PROMPT" : "YOU", th->accent);
-    fb_draw_hd_wrapped(fb, &FONT_SM, mx + 14, 76, mw - 28, 140, shown_prompt, th->text, 0);
+    fb_draw_hd_wrapped(fb, &FONT_SM, mx + 14, 76, mw - 28, 136, shown_prompt, th->text, 0);
 
-    fb_fill_rrect(fb, mx, 152, mw, 242, 10, th->card);
-    fb_fill_rrect(fb, mx, 158, 3, 230, 1, g_is_thinking ? th->accent : th->ok);
-    fb_draw_rrect(fb, mx, 152, mw, 242, 10, focus_main ? th->accent : th->border);
+    fb_fill_rrect(fb, mx, 148, mw, 246, 10, th->card);
+    fb_fill_rrect(fb, mx, 154, 3, 234, 1, g_is_thinking ? th->accent : th->ok);
+    fb_draw_rrect(fb, mx, 148, mw, 246, 10, focus_main ? th->accent : th->border);
     if (g_is_thinking) {
-        draw_thinking_dots(fb, mx + 14, 160, g_think_frame, th->accent, th->border);
+        draw_thinking_dots(fb, mx + 14, 156, g_think_frame, th->accent, th->border);
         char thdr[64];
         snprintf(thdr, sizeof(thdr), "Thinking  %.1fs", g_think_elapsed);
-        fb_draw_hd_text(fb, &FONT_SM, mx + 32, 160, 260, thdr, th->accent2);
+        fb_draw_hd_text(fb, &FONT_SM, mx + 32, 156, 260, thdr, th->accent2);
     } else {
-        fb_draw_hd_text(fb, &FONT_SM, mx + 14, 160, 200, "ANTIGRAVITY AGENT", th->ok);
+        fb_draw_hd_text(fb, &FONT_SM, mx + 14, 156, 200, "ANTIGRAVITY AGENT", th->ok);
     }
-    fb_draw_hd_wrapped(fb, &FONT_MD, mx + 14, 184, mw - 28, 388, g_chat_output, th->text, g_chat_scroll);
+    fb_draw_hd_wrapped(fb, &FONT_MD, mx + 14, 180, mw - 28, 388, g_chat_output, th->text, g_chat_scroll);
 
-    fb_fill_rrect(fb, mx, 402, mw, 44, 10, th->panel);
-    fb_draw_rrect(fb, mx, 402, mw, 44, 10, th->border);
-    fb_draw_hd_text(fb, &FONT_SM, mx + 14, 417, mw - 28, "Ask Antigravity anything...   (A: Run | X: Type | Y: Refresh)", th->dim);
+    fb_draw_hd_text(fb, &FONT_XS, mx + 2, 400, mw, "FOLLOW-UPS  (L2/R2: Select  |  A: Ask  |  X: Type)", th->dim);
+    int gap = 6;
+    int cw = (mw - gap * 2) / 3;
+    for (int i = 0; i < 3; i++) {
+        int cx = mx + i * (cw + gap);
+        int sel = (i == g_followup_idx);
+        fb_fill_rrect(fb, cx, 416, cw, 30, 8, sel ? th->card_hi : th->panel);
+        fb_draw_rrect(fb, cx, 416, cw, 30, 8, sel ? th->accent : th->border);
+        fb_draw_hd_text(fb, &FONT_XS, cx + 8, 425, cw - 16, g_followups[i], sel ? th->text : th->dim);
+    }
 }
 
-static void run_llm_prompt(Framebuffer *fb, const char *prompt, int cursor, int in_fds[MAX_EVENTS], int in_cnt) {
+static void run_llm_prompt(Framebuffer *fb, const char *prompt, int cursor, int in_fds[MAX_EVENTS], int in_cnt, int is_followup) {
     if (g_model_count == 0) {
-        snprintf(g_chat_output, sizeof(g_chat_output), "No .gguf models found in /mnt/internal/models or /mnt/sd/rp2os/models.");
+        snprintf(g_chat_output, sizeof(g_chat_output), "No models found in /mnt/internal/models or /mnt/sd/rp2os/models.");
         return;
+    }
+
+    char full_prompt[1024];
+    if (is_followup && g_prev_context[0] != '\0') {
+        snprintf(full_prompt, sizeof(full_prompt), "Context: %s\nFollow-up: %s", g_prev_context, prompt);
+    } else {
+        snprintf(full_prompt, sizeof(full_prompt), "%s", prompt);
     }
 
     int pfd[2];
@@ -1205,14 +1284,14 @@ static void run_llm_prompt(Framebuffer *fb, const char *prompt, int cursor, int 
         if (g_models[g_selected_model].is_rp2m && access(RP2LLM_BIN, X_OK) == 0) {
             execl(RP2LLM_BIN, RP2LLM_BIN,
                   "-m", g_models[g_selected_model].path,
-                  "-t", "4", "-n", "96", "--temp", "0.6",
-                  "-p", prompt, (char *)NULL);
+                  "-t", "4", "-n", "128", "--temp", "0.6",
+                  "-p", full_prompt, (char *)NULL);
         } else {
             execl(LLAMA_BIN, LLAMA_BIN,
                   "-m", g_models[g_selected_model].path,
-                  "-t", "4", "-c", "512", "-n", "96",
+                  "-t", "4", "-c", "512", "-n", "128",
                   "--temp", "0.6", "--no-display-prompt", "--single-turn",
-                  "-p", prompt, (char *)NULL);
+                  "-p", full_prompt, (char *)NULL);
         }
         _exit(127);
     }
@@ -1220,15 +1299,30 @@ static void run_llm_prompt(Framebuffer *fb, const char *prompt, int cursor, int 
     fcntl(pfd[0], F_SETFL, O_NONBLOCK);
 
     snprintf(g_last_prompt, sizeof(g_last_prompt), "%s", prompt);
-    g_chat_scroll = 0;
     g_is_thinking = 1;
     g_think_frame = 0;
     g_think_elapsed = 0.0;
-    snprintf(g_chat_output, sizeof(g_chat_output), "Loading %s...", g_models[g_selected_model].name);
+
+    size_t base_pos = 0;
+    if (is_followup && g_has_session) {
+        size_t cur_len = strlen(g_chat_output);
+        if (cur_len > sizeof(g_chat_output) - 1024) {
+            cur_len = 0;
+            g_chat_output[0] = '\0';
+        }
+        base_pos = cur_len + (size_t)snprintf(g_chat_output + cur_len, sizeof(g_chat_output) - cur_len,
+                                              "\n\n> %s\n", prompt);
+    } else {
+        g_chat_output[0] = '\0';
+        base_pos = 0;
+        g_has_session = 1;
+    }
+    snprintf(g_chat_output + base_pos, sizeof(g_chat_output) - base_pos, "Loading %s...", g_models[g_selected_model].name);
+    g_chat_scroll = max_chat_scroll(fb);
 
     struct timeval t0, t1;
     gettimeofday(&t0, NULL);
-    size_t pos = 0;
+    size_t pos = base_pos;
     int got_first = 0;
     int chars_rx = 0;
 
@@ -1236,7 +1330,8 @@ static void run_llm_prompt(Framebuffer *fb, const char *prompt, int cursor, int 
         gettimeofday(&t1, NULL);
         g_think_elapsed = (double)(t1.tv_sec - t0.tv_sec) + (double)(t1.tv_usec - t0.tv_usec) * 1e-6;
         g_think_frame++;
-        draw_ide_chrome(fb, RAIL_AI, "B: Stop   |   Running locally on Cortex-A7", 1, 1);
+        g_chat_scroll = max_chat_scroll(fb);
+        draw_ide_chrome(fb, RAIL_AI, "B: Stop   |   Streaming response...", 1, 1);
         draw_agent_pane(fb, cursor, 1);
         fb_present(fb);
 
@@ -1278,8 +1373,8 @@ static void run_llm_prompt(Framebuffer *fb, const char *prompt, int cursor, int 
                 if (n <= 0) break;
                 if (!got_first) {
                     got_first = 1;
-                    pos = 0;
-                    g_chat_output[0] = '\0';
+                    pos = base_pos;
+                    g_chat_output[pos] = '\0';
                 }
                 if (pos + (size_t)n < sizeof(g_chat_output) - 1) {
                     memcpy(g_chat_output + pos, buf, (size_t)n);
@@ -1295,7 +1390,13 @@ static void run_llm_prompt(Framebuffer *fb, const char *prompt, int cursor, int 
     close(pfd[0]);
     waitpid(pid, NULL, 0);
     g_is_thinking = 0;
-    if (!got_first) snprintf(g_chat_output, sizeof(g_chat_output), "(Stopped or empty response)");
+    if (!got_first) {
+        snprintf(g_chat_output + base_pos, sizeof(g_chat_output) - base_pos, "(Stopped or empty response)");
+    } else {
+        snprintf(g_prev_context, sizeof(g_prev_context), "%.120s -> %.240s", prompt, g_chat_output + base_pos);
+        update_followups();
+    }
+    g_chat_scroll = max_chat_scroll(fb);
 }
 
 static void play_boot_splash(Framebuffer *fb) {
@@ -1613,7 +1714,7 @@ int main(void) {
                 sub = SUB_NONE;
                 focus_main = 1;
                 stop_prompt_gen();
-                run_llm_prompt(&fb, g_custom_prompt, cursor, in_fds, in_cnt);
+                run_llm_prompt(&fb, g_custom_prompt, cursor, in_fds, in_cnt, g_has_session);
             }
         } else if (sub == SUB_GOL) {
             if (b == UI_B) sub = SUB_NONE;
@@ -1635,18 +1736,24 @@ int main(void) {
         } else if (rail == RAIL_AI) {
             if (b == UI_X) { sub = SUB_AI_OSK; g_custom_prompt[0] = '\0'; }
             else if (b == UI_Y) { start_prompt_gen(); }
+            else if (b == UI_L2) { g_followup_idx = (g_followup_idx + 2) % 3; focus_main = 1; }
+            else if (b == UI_R2) { g_followup_idx = (g_followup_idx + 1) % 3; focus_main = 1; }
             else if (b == UI_RIGHT) focus_main = 1;
             else if (b == UI_LEFT || b == UI_B) focus_main = 0;
             else if (focus_main) {
                 if (b == UI_UP && g_chat_scroll > 0) g_chat_scroll--;
-                else if (b == UI_DOWN) g_chat_scroll++;
+                else if (b == UI_DOWN && g_chat_scroll < max_chat_scroll(&fb)) g_chat_scroll++;
+                else if (b == UI_A || b == UI_START) {
+                    stop_prompt_gen();
+                    run_llm_prompt(&fb, g_followups[g_followup_idx], cursor, in_fds, in_cnt, 1);
+                }
             } else {
                 if (b == UI_UP) cursor = (cursor + NUM_PROMPTS - 1) % NUM_PROMPTS;
                 else if (b == UI_DOWN) cursor = (cursor + 1) % NUM_PROMPTS;
                 else if (b == UI_A || b == UI_START) {
                     focus_main = 1;
                     stop_prompt_gen();
-                    run_llm_prompt(&fb, g_home_prompts[cursor], cursor, in_fds, in_cnt);
+                    run_llm_prompt(&fb, g_home_prompts[cursor], cursor, in_fds, in_cnt, 0);
                 }
             }
         } else if (rail == RAIL_MODELS) {
