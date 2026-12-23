@@ -21,8 +21,12 @@ case "$CMD" in
   init)
     bring_up_hw
     if [ -d /sys/class/net/eth0 ]; then
-      ip link set eth0 up 2>/dev/null || true
-      udhcpc -i eth0 -n -q -t 3 -s /etc/udhcpc/default.script 2>/dev/null &
+      ifconfig eth0 up 2>/dev/null || true
+      if ! udhcpc -i eth0 -n -q -t 3 -s /etc/udhcpc/default.script 2>/dev/null; then
+        ifconfig eth0 10.0.2.15 netmask 255.255.255.0 up 2>/dev/null || true
+        route add default gw 10.0.2.2 dev eth0 2>/dev/null || true
+        echo "nameserver 10.0.2.3" > /etc/resolv.conf
+      fi
     fi
     if [ -d /sys/class/net/wlan0 ] && [ -f "$CONF" ]; then
       killall wpa_supplicant 2>/dev/null || true
@@ -64,7 +68,7 @@ EOF
   status)
     for iface in wlan0 eth0; do
       if [ -d "/sys/class/net/$iface" ]; then
-        IP="$(ip -4 addr show dev "$iface" 2>/dev/null | grep 'inet ' | head -n 1 | awk '{print $2}' | cut -d/ -f1)"
+        IP="$(ifconfig "$iface" 2>/dev/null | grep 'inet addr:' | sed 's/.*inet addr:\([^ ]*\).*/\1/' | head -n 1)"
         if [ -n "$IP" ]; then
           echo "ONLINE $iface $IP"
           exit 0

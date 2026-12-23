@@ -90,6 +90,7 @@ docker run --rm --platform=linux/arm/v7 \
       fi
     done
     cp /etc/ssl/certs/ca-certificates.crt /work/build/staging/etc/ssl/certs/ 2>/dev/null || true
+    ln -sf certs/ca-certificates.crt /work/build/staging/etc/ssl/cert.pem
     cp /work/os/etc/firmware/* /work/build/staging/etc/firmware/ 2>/dev/null || true
     ln -sf /etc/firmware /work/build/staging/system/etc/firmware
     ln -sf /etc/firmware /work/build/staging/lib/firmware
