@@ -1068,7 +1068,7 @@ static void draw_thinking_dots(Framebuffer *fb, int x, int y, int frame, const u
     }
 }
 
-static void draw_ide_chrome(Framebuffer *fb, RailTab active_rail, const char *tab_title,
+static void draw_ide_chrome(Framebuffer *fb, RailTab active_rail,
                             const char *footer_hint, int focus_main, int show_sidebar) {
     const Theme *th = &THEMES[g_theme_idx];
 
@@ -1078,24 +1078,29 @@ static void draw_ide_chrome(Framebuffer *fb, RailTab active_rail, const char *ta
     fb_fill_rect_rgb(fb, 0, 37, fb->width, 1, th->border);
 
     fb_blit_rgba(fb, 11, 7, AGY_LOGO_24_W, AGY_LOGO_24_H, AGY_LOGO_24_RGBA);
-    fb_draw_hd_text(fb, &FONT_MD, 42, 10, 160, "Antigravity", th->text);
+    fb_draw_hd_text(fb, &FONT_MD, 42, 10, 140, "Antigravity", th->text);
 
     char badge[36];
     if (g_model_count > 0) snprintf(badge, sizeof(badge), "%s", g_models[g_selected_model].name);
     else snprintf(badge, sizeof(badge), "No model loaded");
-    fb_fill_rrect(fb, 290, 7, 250, 24, 8, th->card);
-    fb_draw_rrect(fb, 290, 7, 250, 24, 8, th->border);
-    fb_draw_hd_text(fb, &FONT_SM, 302, 12, 226, badge, th->accent2);
+    fb_fill_rrect(fb, 186, 7, 232, 24, 8, th->card);
+    fb_draw_rrect(fb, 186, 7, 232, 24, 8, th->border);
+    fb_draw_hd_text(fb, &FONT_SM, 198, 12, 208, badge, th->accent2);
 
-    fb_fill_rrect(fb, 550, 7, 78, 24, 10, th->card);
-    fb_draw_rrect(fb, 550, 7, 78, 24, 10, th->border);
+    fb_fill_rrect(fb, 428, 7, 200, 24, 10, th->card);
+    fb_draw_rrect(fb, 428, 7, 200, 24, 10, th->border);
     if (g_is_thinking) {
-        draw_thinking_dots(fb, 558, 13, g_think_frame, th->accent, th->border);
-        fb_draw_hd_text(fb, &FONT_SM, 576, 12, 48, "Think", th->accent2);
+        draw_thinking_dots(fb, 437, 13, g_think_frame, th->accent, th->border);
+        fb_draw_hd_text(fb, &FONT_SM, 455, 12, 54, "Think", th->accent2);
     } else {
-        fb_fill_circle(fb, 564, 19, 4, th->ok);
-        fb_draw_hd_text(fb, &FONT_SM, 575, 12, 48, "Online", th->ok);
+        fb_fill_circle(fb, 443, 19, 4, th->ok);
+        fb_draw_hd_text(fb, &FONT_SM, 454, 12, 56, "Online", th->ok);
     }
+    fb_fill_rect_rgb(fb, 514, 11, 1, 16, th->border);
+    char tps[24];
+    if (g_last_tps > 0.05) snprintf(tps, sizeof(tps), "%.1f tok/s", g_last_tps);
+    else snprintf(tps, sizeof(tps), "-- tok/s");
+    fb_draw_hd_text(fb, &FONT_SM, 524, 12, 96, tps, g_last_tps > 0.05 ? th->ok : th->dim);
 
     fb_fill_rect_rgb(fb, 0, 38, 48, 420, th->rail);
     fb_fill_rect_rgb(fb, 47, 38, 1, 420, th->border);
@@ -1111,25 +1116,11 @@ static void draw_ide_chrome(Framebuffer *fb, RailTab active_rail, const char *ta
         }
     }
 
-    int tab_x = show_sidebar ? 206 : 48;
     if (show_sidebar) {
         fb_fill_rect_rgb(fb, 48, 38, 158, 420, th->panel);
         fb_fill_rect_rgb(fb, 205, 38, 1, 420, focus_main ? th->border : th->accent);
         fb_draw_hd_text(fb, &FONT_SM, 60, 48, 136, RAIL_TITLES[active_rail], th->dim);
         fb_fill_rect_rgb(fb, 56, 68, 142, 1, th->border);
-    }
-
-    fb_fill_rect_rgb(fb, tab_x, 38, fb->width - tab_x, 31, th->rail);
-    fb_fill_rect_rgb(fb, tab_x, 68, fb->width - tab_x, 1, th->border);
-    fb_fill_rrect(fb, tab_x + 6, 42, 190, 26, 6, th->bg);
-    fb_fill_rect_rgb(fb, tab_x + 12, 42, 178, 2, focus_main ? th->accent : th->border);
-    fb_draw_hd_text(fb, &FONT_SM, tab_x + 18, 48, 168, tab_title, th->text);
-
-    if (g_last_tps > 0.05) {
-        char tps[24];
-        snprintf(tps, sizeof(tps), "%.1f tok/s", g_last_tps);
-        fb_fill_rrect(fb, 540, 44, 88, 20, 8, th->card);
-        fb_draw_hd_text(fb, &FONT_SM, 550, 47, 74, tps, th->ok);
     }
 
     fb_fill_rect_rgb(fb, 0, 458, fb->width, 22, th->status_bg);
@@ -1166,24 +1157,24 @@ static void draw_agent_pane(Framebuffer *fb, int cursor, int focus_main) {
 
     int mx = 218, mw = fb->width - 230;
     const char *shown_prompt = (!focus_main && !g_is_thinking) ? g_home_prompts[cursor] : g_last_prompt;
-    fb_fill_rrect(fb, mx, 78, mw, 94, 10, th->card);
-    fb_fill_rrect(fb, mx, 84, 3, 82, 1, th->accent);
-    fb_draw_rrect(fb, mx, 78, mw, 94, 10, !focus_main ? th->accent : th->border);
-    fb_draw_hd_text(fb, &FONT_SM, mx + 14, 84, 180, !focus_main ? "SELECTED PROMPT" : "YOU", th->accent);
-    fb_draw_hd_wrapped(fb, &FONT_SM, mx + 14, 104, mw - 28, 168, shown_prompt, th->text, 0);
+    fb_fill_rrect(fb, mx, 50, mw, 94, 10, th->card);
+    fb_fill_rrect(fb, mx, 56, 3, 82, 1, th->accent);
+    fb_draw_rrect(fb, mx, 50, mw, 94, 10, !focus_main ? th->accent : th->border);
+    fb_draw_hd_text(fb, &FONT_SM, mx + 14, 56, 180, !focus_main ? "SELECTED PROMPT" : "YOU", th->accent);
+    fb_draw_hd_wrapped(fb, &FONT_SM, mx + 14, 76, mw - 28, 140, shown_prompt, th->text, 0);
 
-    fb_fill_rrect(fb, mx, 180, mw, 214, 10, th->card);
-    fb_fill_rrect(fb, mx, 186, 3, 202, 1, g_is_thinking ? th->accent : th->ok);
-    fb_draw_rrect(fb, mx, 180, mw, 214, 10, focus_main ? th->accent : th->border);
+    fb_fill_rrect(fb, mx, 152, mw, 242, 10, th->card);
+    fb_fill_rrect(fb, mx, 158, 3, 230, 1, g_is_thinking ? th->accent : th->ok);
+    fb_draw_rrect(fb, mx, 152, mw, 242, 10, focus_main ? th->accent : th->border);
     if (g_is_thinking) {
-        draw_thinking_dots(fb, mx + 14, 188, g_think_frame, th->accent, th->border);
+        draw_thinking_dots(fb, mx + 14, 160, g_think_frame, th->accent, th->border);
         char thdr[64];
         snprintf(thdr, sizeof(thdr), "Thinking  %.1fs", g_think_elapsed);
-        fb_draw_hd_text(fb, &FONT_SM, mx + 32, 188, 260, thdr, th->accent2);
+        fb_draw_hd_text(fb, &FONT_SM, mx + 32, 160, 260, thdr, th->accent2);
     } else {
-        fb_draw_hd_text(fb, &FONT_SM, mx + 14, 188, 200, "ANTIGRAVITY AGENT", th->ok);
+        fb_draw_hd_text(fb, &FONT_SM, mx + 14, 160, 200, "ANTIGRAVITY AGENT", th->ok);
     }
-    fb_draw_hd_wrapped(fb, &FONT_MD, mx + 14, 212, mw - 28, 388, g_chat_output, th->text, g_chat_scroll);
+    fb_draw_hd_wrapped(fb, &FONT_MD, mx + 14, 184, mw - 28, 388, g_chat_output, th->text, g_chat_scroll);
 
     fb_fill_rrect(fb, mx, 402, mw, 44, 10, th->panel);
     fb_draw_rrect(fb, mx, 402, mw, 44, 10, th->border);
@@ -1245,7 +1236,7 @@ static void run_llm_prompt(Framebuffer *fb, const char *prompt, int cursor, int 
         gettimeofday(&t1, NULL);
         g_think_elapsed = (double)(t1.tv_sec - t0.tv_sec) + (double)(t1.tv_usec - t0.tv_usec) * 1e-6;
         g_think_frame++;
-        draw_ide_chrome(fb, RAIL_AI, "agent.chat", "B: Stop   |   Running locally on Cortex-A7", 1, 1);
+        draw_ide_chrome(fb, RAIL_AI, "B: Stop   |   Running locally on Cortex-A7", 1, 1);
         draw_agent_pane(fb, cursor, 1);
         fb_present(fb);
 
@@ -1357,7 +1348,7 @@ int main(void) {
         }
 
         if (sub == SUB_AI_OSK) {
-            draw_ide_chrome(&fb, RAIL_AI, "composer.osk", "A: Key   B: Delete   X: Space   Start: Send", 1, 1);
+            draw_ide_chrome(&fb, RAIL_AI, "A: Key   B: Delete   X: Space   Start: Send", 1, 1);
             int mx = 218, mw = fb.width - 230;
             fb_fill_rrect(&fb, mx, 80, mw, 76, 10, th->card);
             fb_draw_rrect(&fb, mx, 80, mw, 76, 10, th->accent);
@@ -1383,9 +1374,7 @@ int main(void) {
                 }
             }
         } else if (sub == SUB_GOL) {
-            char title[36];
-            snprintf(title, sizeof(title), "life.sim  (%s G:%d)", g_gol_running ? "RUN" : "PAU", g_gol_gen);
-            draw_ide_chrome(&fb, RAIL_APPS, title, "Start: Play/Pause   A: Cell   R1: Gun   B: Back", 1, 0);
+            draw_ide_chrome(&fb, RAIL_APPS, "Start: Play/Pause   A: Cell   R1: Gun   B: Back", 1, 0);
             int cell = 11, ox = 98, oy = 84;
             fb_fill_rrect(&fb, ox - 6, oy - 6, GOL_W * cell + 12, GOL_H * cell + 12, 8, th->card);
             fb_draw_rrect(&fb, ox - 6, oy - 6, GOL_W * cell + 12, GOL_H * cell + 12, 8, th->border);
@@ -1397,7 +1386,7 @@ int main(void) {
             }
             fb_draw_rrect(&fb, ox + g_gol_cx * cell, oy + g_gol_cy * cell, cell + 1, cell + 1, 2, th->warn);
         } else if (sub == SUB_INPUT_TEST) {
-            draw_ide_chrome(&fb, RAIL_APPS, "input.test", "Press any button to test   |   Home: Exit", 1, 0);
+            draw_ide_chrome(&fb, RAIL_APPS, "Press any button to test   |   Home: Exit", 1, 0);
             int mx = 68, mw = fb.width - 88;
             fb_fill_rrect(&fb, mx, 84, mw, 166, 12, th->card);
             fb_draw_rrect(&fb, mx, 84, mw, 166, 12, th->accent);
@@ -1417,12 +1406,12 @@ int main(void) {
             fb_draw_hd_text(&fb, &FONT_MD, mx + 22, 376, mw - 44, "START  SELECT  VOL+  VOL-  POWER", th->text);
             fb_draw_hd_text(&fb, &FONT_SM, mx + 22, 412, mw - 44, "Native /dev/retroid_input + mtk-kpd", th->dim);
         } else if (rail == RAIL_AI) {
-            draw_ide_chrome(&fb, RAIL_AI, "agent.chat",
+            draw_ide_chrome(&fb, RAIL_AI,
                             focus_main ? "Up/Down: Scroll   Left: Prompts   X: Type" : "A: Run   X: Type   Y: New Prompts   L1/R1: View",
                             focus_main, 1);
             draw_agent_pane(&fb, cursor, focus_main);
         } else if (rail == RAIL_MODELS) {
-            draw_ide_chrome(&fb, RAIL_MODELS, "models.cfg", "A: Activate Model   Y: Rescan   L1/R1: View", 0, 1);
+            draw_ide_chrome(&fb, RAIL_MODELS, "A: Activate Model   Y: Rescan   L1/R1: View", 0, 1);
             if (g_model_count == 0) {
                 fb_draw_hd_text(&fb, &FONT_SM, 60, 84, 130, "No models found", th->warn);
             } else {
@@ -1467,7 +1456,7 @@ int main(void) {
                 fb_draw_hd_text(&fb, &FONT_MD, mx + 36, 352, 180, "A: Use This Model", th->bg);
             }
         } else if (rail == RAIL_FILES) {
-            draw_ide_chrome(&fb, RAIL_FILES, g_file_count > 0 ? g_files[g_file_cursor].name : "explorer",
+            draw_ide_chrome(&fb, RAIL_FILES,
                             "Up/Down: Select File   Y: Refresh   L1/R1: View", 0, 1);
             for (int i = 0; i < g_file_count && i < 8; i++) {
                 int y = 78 + i * 42;
@@ -1483,7 +1472,7 @@ int main(void) {
             fb_draw_rrect(&fb, mx, 80, mw, 362, 12, th->border);
             fb_draw_hd_wrapped(&fb, &FONT_SM, mx + 14, 92, mw - 28, 432, g_file_preview, th->text, 0);
         } else if (rail == RAIL_APPS) {
-            draw_ide_chrome(&fb, RAIL_APPS, "apps.grid", "Left/Right: Select Tile   A: Open App   L1/R1: View", 1, 0);
+            draw_ide_chrome(&fb, RAIL_APPS, "Left/Right: Select Tile   A: Open App   L1/R1: View", 1, 0);
             const char *apps[2] = { "Game of Life", "Input Tester" };
             const char *desc[2] = {
                 "Conway's Game of Life cellular automaton running natively on /dev/fb0 with Gosper Glider Gun.",
@@ -1507,7 +1496,7 @@ int main(void) {
             fb_draw_hd_wrapped(&fb, &FONT_MD, 92, 306, fb.width - 136, 390, desc[cursor], th->text, 0);
             fb_draw_hd_text(&fb, &FONT_SM, 92, 404, 300, "Press A to enter app", th->ok);
         } else if (rail == RAIL_SYS) {
-            draw_ide_chrome(&fb, RAIL_SYS, "settings.sys", "Left/Right: Select Tile   A: Execute   L1/R1: View", 1, 0);
+            draw_ide_chrome(&fb, RAIL_SYS, "Left/Right: Select Tile   A: Execute   L1/R1: View", 1, 0);
             const char *sys_items[3] = { "Theme", "Reboot", "Power Off" };
             for (int i = 0; i < 3; i++) {
                 int tx = 72 + i * 184;
