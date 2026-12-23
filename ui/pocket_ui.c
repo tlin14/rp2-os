@@ -1633,7 +1633,7 @@ static int yt_play_video(Framebuffer *fb, int in_fds[MAX_EVENTS], int in_cnt, co
             frames++;
             if (fb->bpp == 32 && fb->mem) {
                 for (int y = 0; y < fb->height; y++) {
-                    uint32_t *dst = (uint32_t *)(fb->mem + (size_t)y * (size_t)fb->line_len);
+                    uint32_t *dst = (uint32_t *)(fb->mem + (size_t)(y + fb->y_off) * (size_t)fb->line_len);
                     const uint8_t *src = frame_buf + (size_t)y * (size_t)fb->width * 4;
                     for (int x = 0; x < fb->width; x++) {
                         uint32_t r = src[x * 4 + 0];
@@ -1650,10 +1650,17 @@ static int yt_play_video(Framebuffer *fb, int in_fds[MAX_EVENTS], int in_cnt, co
                 fb_draw_hd_text(fb, &FONT_XS, fb->width - 220, fb->height - 23, 210, "B: Stop  |  R1: Random  |  A: HUD", th->accent2);
             }
             fb_present(fb);
-            struct timespec now_ft;
-            clock_gettime(CLOCK_MONOTONIC, &now_ft);
-            long el_us = (now_ft.tv_sec - last_ft.tv_sec) * 1000000L + (now_ft.tv_nsec - last_ft.tv_nsec) / 1000L;
-            if (el_us < 66000L) usleep((useconds_t)(66000L - el_us));
+            while (running) {
+                UiButton pb = poll_button(in_fds, in_cnt);
+                if (pb == UI_B || pb == UI_HOME || pb == UI_SELECT) { running = 0; break; }
+                if (pb == UI_R1 || pb == UI_START) { next_random = 1; running = 0; break; }
+                if (pb == UI_A || pb == UI_X) show_hud = (show_hud > 0) ? 0 : 75;
+                struct timespec now_ft;
+                clock_gettime(CLOCK_MONOTONIC, &now_ft);
+                long el_us = (now_ft.tv_sec - last_ft.tv_sec) * 1000000L + (now_ft.tv_nsec - last_ft.tv_nsec) / 1000L;
+                if (el_us >= 66000L) break;
+                usleep(8000);
+            }
             clock_gettime(CLOCK_MONOTONIC, &last_ft);
         } else if (frames == 0) {
             if ((spin % 8) == 0) {
