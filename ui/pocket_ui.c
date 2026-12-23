@@ -65,7 +65,7 @@ typedef struct {
     uint8_t dim[3];
 } Theme;
 
-static const Theme THEMES[3] = {
+static const Theme THEMES[2] = {
     {
         "Antigravity Dark",
         { 13,  15,  21 },
@@ -83,36 +83,20 @@ static const Theme THEMES[3] = {
         {138, 151, 180 }
     },
     {
-        "Hacker Green",
-        {  8,  14,   8 },
-        { 11,  20,  11 },
-        { 14,  26,  14 },
-        { 19,  35,  19 },
-        { 26,  48,  26 },
-        { 48,  92,  34 },
-        {136, 255,  60 },
-        {182, 255, 128 },
-        { 22,  62,  18 },
-        {136, 255,  60 },
-        {255, 196,  72 },
-        {232, 255, 218 },
-        { 98, 172,  68 }
-    },
-    {
-        "Amber CRT",
-        { 15,  11,   6 },
-        { 21,  15,   8 },
-        { 27,  20,  10 },
-        { 35,  26,  13 },
-        { 48,  35,  18 },
-        { 92,  62,  20 },
-        {255, 176,  46 },
-        {255, 214, 120 },
-        { 84,  50,  14 },
-        {255, 176,  46 },
-        {255,  96,  64 },
-        {255, 238, 196 },
-        {176, 122,  46 }
+        "Antigravity Light",
+        {247, 249, 252 },
+        {236, 240, 247 },
+        {242, 245, 250 },
+        {255, 255, 255 },
+        {230, 238, 250 },
+        {206, 215, 230 },
+        { 26, 115, 232 },
+        { 25, 103, 210 },
+        {226, 234, 246 },
+        { 24, 128,  56 },
+        {217, 119,   6 },
+        { 26,  32,  44 },
+        { 95, 107, 126 }
     }
 };
 static int g_theme_idx = 0;
@@ -1706,11 +1690,11 @@ int main(void) {
                 }
             }
         } else if (rail == RAIL_SYS) {
-            if (b == UI_Y) g_theme_idx = (g_theme_idx + 1) % 3;
+            if (b == UI_Y) g_theme_idx = 1 - g_theme_idx;
             else if (b == UI_LEFT || b == UI_UP) sys_cursor = (sys_cursor + 2) % 3;
             else if (b == UI_RIGHT || b == UI_DOWN) sys_cursor = (sys_cursor + 1) % 3;
             else if (b == UI_A || b == UI_START) {
-                if (sys_cursor == 0) g_theme_idx = (g_theme_idx + 1) % 3;
+                if (sys_cursor == 0) g_theme_idx = 1 - g_theme_idx;
                 else if (sys_cursor == 1) { sync(); reboot(RB_AUTOBOOT); }
                 else if (sys_cursor == 2) { sync(); reboot(RB_POWER_OFF); }
             }
