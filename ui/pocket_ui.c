@@ -1368,16 +1368,18 @@ static void yt_search(Framebuffer *fb, int in_fds[MAX_EVENTS], int in_cnt, const
     g_yt_thumb_ready = 0;
     snprintf(g_yt_status, sizeof(g_yt_status), "Searching...");
 
-    char enc[256];
-    size_t ei = 0;
-    for (const char *p = query; *p && ei + 3 < sizeof(enc); p++) {
-        if (*p == ' ') enc[ei++] = '+';
-        else if ((*p >= 'a' && *p <= 'z') || (*p >= 'A' && *p <= 'Z') || (*p >= '0' && *p <= '9') || *p == '-' || *p == '_') enc[ei++] = *p;
+    char qsafe[256];
+    size_t qi = 0;
+    for (const char *p = query; *p && qi + 2 < sizeof(qsafe); p++) {
+        if (*p == '"' || *p == '\\') qsafe[qi++] = ' ';
+        else qsafe[qi++] = *p;
     }
-    enc[ei] = '\0';
+    qsafe[qi] = '\0';
 
-    char url[320];
-    snprintf(url, sizeof(url), "https://www.youtube.com/results?search_query=%s", enc);
+    char body[512];
+    snprintf(body, sizeof(body),
+             "{\"query\":\"%s\",\"context\":{\"client\":{\"clientName\":\"WEB\",\"clientVersion\":\"2.20250213.05.00\",\"hl\":\"en\",\"gl\":\"US\"}}}",
+             qsafe);
     unlink("/tmp/yt_search.html");
 
     pid_t pid = fork();
@@ -1385,8 +1387,10 @@ static void yt_search(Framebuffer *fb, int in_fds[MAX_EVENTS], int in_cnt, const
         setpgid(0, 0);
         int devnull = open("/dev/null", O_WRONLY);
         if (devnull >= 0) { dup2(devnull, STDOUT_FILENO); dup2(devnull, STDERR_FILENO); close(devnull); }
-        execl("/usr/bin/curl", "curl", "-fsSL", "--max-time", "12", "-A", "Mozilla/5.0",
-              "-o", "/tmp/yt_search.html", url, (char *)NULL);
+        execl("/usr/bin/curl", "curl", "-fsSL", "--max-time", "12",
+              "-X", "POST", "-H", "Content-Type: application/json",
+              "-d", body, "-o", "/tmp/yt_search.html",
+              "https://www.youtube.com/youtubei/v1/search?prettyPrint=false", (char *)NULL);
         _exit(127);
     }
     if (pid < 0) { snprintf(g_yt_status, sizeof(g_yt_status), "Search failed"); return; }
