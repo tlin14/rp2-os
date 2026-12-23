@@ -26,6 +26,15 @@
 #include "hd_icons.h"
 #include "yt_logo.h"
 
+#define STB_IMAGE_IMPLEMENTATION
+#define STBI_ONLY_JPEG
+#define STBI_NO_FAILURE_STRINGS
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Wunused-function"
+#pragma GCC diagnostic ignored "-Wunused-parameter"
+#include "stb_image.h"
+#pragma GCC diagnostic pop
+
 #define LLAMA_BIN   "/usr/bin/llama-cli"
 #define RP2LLM_BIN  "/usr/bin/rp2-llm"
 #define MAX_EVENTS  16
@@ -1291,29 +1300,60 @@ static void yt_load_thumb(const char *video_id) {
     g_yt_thumb_ready = 0;
 
     char path[64];
-    snprintf(path, sizeof(path), "/tmp/yt_%s.rgba", video_id);
+    snprintf(path, sizeof(path), "/tmp/yt_%s.jpg", video_id);
     struct stat st;
-    const size_t expected = (size_t)YT_THUMB_W * (size_t)YT_THUMB_H * 4;
-    if (stat(path, &st) != 0 || (size_t)st.st_size != expected) {
-        char cmd[512];
+    if (stat(path, &st) != 0 || st.st_size < 1024) {
+        char cmd[256];
         snprintf(cmd, sizeof(cmd),
-                 "/usr/bin/curl -fsSL --max-time 6 'https://i.ytimg.com/vi/%s/mqdefault.jpg' 2>/dev/null | "
-                 "/usr/bin/ffmpeg -nostdin -loglevel quiet -i pipe:0 -vf 'scale=%d:%d' -pix_fmt rgba -f rawvideo -frames:v 1 '%s' 2>/dev/null",
-                 video_id, YT_THUMB_W, YT_THUMB_H, path);
+                 "/usr/bin/curl -fsSL --max-time 5 'https://i.ytimg.com/vi/%s/mqdefault.jpg' -o '%s' 2>/dev/null",
+                 video_id, path);
         (void)system(cmd);
     }
-    FILE *f = fopen(path, "rb");
-    if (!f) return;
-    size_t n = fread(g_yt_thumb_rgba, 1, expected, f);
-    fclose(f);
-    if (n == expected) g_yt_thumb_ready = 1;
+    int w = 0, h = 0, comp = 0;
+    unsigned char *img = stbi_load(path, &w, &h, &comp, 4);
+    if (!img || w <= 0 || h <= 0) {
+        if (img) stbi_image_free(img);
+        return;
+    }
+    for (int dy = 0; dy < YT_THUMB_H; dy++) {
+        float sy = ((float)dy + 0.5f) * (float)h / (float)YT_THUMB_H - 0.5f;
+        int y0 = (int)floorf(sy);
+        int y1 = y0 + 1;
+        float fy = sy - (float)y0;
+        if (y0 < 0) y0 = 0;
+        if (y1 >= h) y1 = h - 1;
+        for (int dx = 0; dx < YT_THUMB_W; dx++) {
+            float sx = ((float)dx + 0.5f) * (float)w / (float)YT_THUMB_W - 0.5f;
+            int x0 = (int)floorf(sx);
+            int x1 = x0 + 1;
+            float fx = sx - (float)x0;
+            if (x0 < 0) x0 = 0;
+            if (x1 >= w) x1 = w - 1;
+            const unsigned char *p00 = img + ((size_t)y0 * (size_t)w + (size_t)x0) * 4;
+            const unsigned char *p10 = img + ((size_t)y0 * (size_t)w + (size_t)x1) * 4;
+            const unsigned char *p01 = img + ((size_t)y1 * (size_t)w + (size_t)x0) * 4;
+            const unsigned char *p11 = img + ((size_t)y1 * (size_t)w + (size_t)x1) * 4;
+            uint8_t *dst = g_yt_thumb_rgba + ((size_t)dy * YT_THUMB_W + (size_t)dx) * 4;
+            for (int c = 0; c < 3; c++) {
+                float top = p00[c] * (1.0f - fx) + p10[c] * fx;
+                float bot = p01[c] * (1.0f - fx) + p11[c] * fx;
+                float v = top * (1.0f - fy) + bot * fy;
+                dst[c] = (uint8_t)(v < 0 ? 0 : (v > 255 ? 255 : v));
+            }
+            dst[3] = 255;
+        }
+    }
+    stbi_image_free(img);
+    g_yt_thumb_ready = 1;
 }
 
-static void yt_search(const char *query) {
+static void yt_search(Framebuffer *fb, int in_fds[MAX_EVENTS], int in_cnt, const char *query) {
+    const Theme *th = &THEMES[g_theme_idx];
     snprintf(g_yt_query, sizeof(g_yt_query), "%s", query);
     g_yt_count = 0;
     g_yt_cursor = 0;
-    snprintf(g_yt_status, sizeof(g_yt_status), "Searching YouTube...");
+    g_yt_thumb_ready = 0;
+    snprintf(g_yt_status, sizeof(g_yt_status), "Searching...");
 
     char enc[256];
     size_t ei = 0;
@@ -1323,24 +1363,65 @@ static void yt_search(const char *query) {
     }
     enc[ei] = '\0';
 
-    char cmd[384];
-    snprintf(cmd, sizeof(cmd),
-             "/usr/bin/curl -fsSL --max-time 10 -A 'Mozilla/5.0' 'https://www.youtube.com/results?search_query=%s' 2>/dev/null",
-             enc);
-    FILE *fp = popen(cmd, "r");
-    if (!fp) { snprintf(g_yt_status, sizeof(g_yt_status), "curl failed (check Wi-Fi)"); return; }
+    char url[320];
+    snprintf(url, sizeof(url), "https://www.youtube.com/results?search_query=%s", enc);
+    unlink("/tmp/yt_search.html");
+
+    pid_t pid = fork();
+    if (pid == 0) {
+        setpgid(0, 0);
+        int devnull = open("/dev/null", O_WRONLY);
+        if (devnull >= 0) { dup2(devnull, STDOUT_FILENO); dup2(devnull, STDERR_FILENO); close(devnull); }
+        execl("/usr/bin/curl", "curl", "-fsSL", "--max-time", "12", "-A", "Mozilla/5.0",
+              "-o", "/tmp/yt_search.html", url, (char *)NULL);
+        _exit(127);
+    }
+    if (pid < 0) { snprintf(g_yt_status, sizeof(g_yt_status), "Search failed"); return; }
+
+    int spin = 0;
+    int cancelled = 0;
+    int st = 0;
+    while (1) {
+        pid_t w = waitpid(pid, &st, WNOHANG);
+        if (w == pid) break;
+        UiButton b = poll_button(in_fds, in_cnt);
+        if (b == UI_B || b == UI_HOME) {
+            cancelled = 1;
+            kill(-pid, SIGTERM);
+            usleep(40000);
+            kill(-pid, SIGKILL);
+            waitpid(pid, NULL, 0);
+            break;
+        }
+        if (fb && (spin % 4) == 0) {
+            int mx = 120, my = 166, mw = fb->width - 240, mh = 148;
+            fb_fill_rrect(fb, mx, my, mw, mh, 12, th->card);
+            fb_draw_rrect(fb, mx, my, mw, mh, 12, th->accent);
+            fb_blit_rgba(fb, mx + 20, my + 22, YT_LOGO_28_W, YT_LOGO_28_H, YT_LOGO_28_RGBA);
+            fb_draw_hd_text(fb, &FONT_MD, mx + 58, my + 22, mw - 78, "Searching YouTube", th->text);
+            draw_thinking_dots(fb, mx + 20, my + 66, spin / 4, th->accent, th->border);
+            fb_draw_hd_text(fb, &FONT_SM, mx + 44, my + 64, mw - 64, query, th->accent2);
+            fb_draw_hd_text(fb, &FONT_XS, mx + 20, my + 110, mw - 40, "Loading results...   (B: Cancel)", th->dim);
+            fb_present(fb);
+        }
+        spin++;
+        usleep(25000);
+    }
+
+    if (cancelled) {
+        snprintf(g_yt_status, sizeof(g_yt_status), "Search cancelled");
+        return;
+    }
+
+    FILE *fp = fopen("/tmp/yt_search.html", "rb");
+    if (!fp) { snprintf(g_yt_status, sizeof(g_yt_status), "Offline or no response"); return; }
 
     size_t cap = 3 * 1024 * 1024;
     char *html = malloc(cap);
-    if (!html) { pclose(fp); return; }
-    size_t len = 0;
-    while (len + 4096 < cap) {
-        size_t n = fread(html + len, 1, 4096, fp);
-        if (n == 0) break;
-        len += n;
-    }
+    if (!html) { fclose(fp); return; }
+    size_t len = fread(html, 1, cap - 1, fp);
     html[len] = '\0';
-    pclose(fp);
+    fclose(fp);
 
     if (len < 1000) {
         snprintf(g_yt_status, sizeof(g_yt_status), "Offline or no response (open System -> Wi-Fi)");
@@ -2571,7 +2652,7 @@ int main(void) {
                     if (g_ssid_cursor < g_ssid_count) wifi_connect_ssid(&fb, in_fds, in_cnt, g_ssids[g_ssid_cursor], g_custom_prompt);
                 } else if (g_osk_mode == OSK_YT_SEARCH) {
                     sub = SUB_YOUTUBE;
-                    yt_search(g_custom_prompt);
+                    yt_search(&fb, in_fds, in_cnt, g_custom_prompt);
                 } else {
                     sub = SUB_NONE;
                     focus_main = 1;
@@ -2598,7 +2679,7 @@ int main(void) {
             }
         } else if (sub == SUB_YOUTUBE) {
             if (b == UI_B) sub = SUB_NONE;
-            else if (b == UI_Y) yt_search(g_yt_query);
+            else if (b == UI_Y) yt_search(&fb, in_fds, in_cnt, g_yt_query);
             else if (b == UI_X || b == UI_SELECT) {
                 g_osk_mode = OSK_YT_SEARCH;
                 g_custom_prompt[0] = '\0';
@@ -2606,14 +2687,14 @@ int main(void) {
                 sub = SUB_AI_OSK;
             } else if (b == UI_L2) {
                 g_yt_preset_idx = (g_yt_preset_idx + YT_PRESET_COUNT - 1) % YT_PRESET_COUNT;
-                yt_search(YT_PRESETS[g_yt_preset_idx]);
+                yt_search(&fb, in_fds, in_cnt, YT_PRESETS[g_yt_preset_idx]);
             } else if (b == UI_R2) {
                 g_yt_preset_idx = (g_yt_preset_idx + 1) % YT_PRESET_COUNT;
-                yt_search(YT_PRESETS[g_yt_preset_idx]);
+                yt_search(&fb, in_fds, in_cnt, YT_PRESETS[g_yt_preset_idx]);
             } else if (b == UI_START || b == UI_R1) {
                 if (g_yt_count == 0) {
                     g_yt_preset_idx = rand() % YT_PRESET_COUNT;
-                    yt_search(YT_PRESETS[g_yt_preset_idx]);
+                    yt_search(&fb, in_fds, in_cnt, YT_PRESETS[g_yt_preset_idx]);
                 }
                 while (g_yt_count > 0) {
                     int idx = rand() % g_yt_count;
@@ -2723,7 +2804,7 @@ int main(void) {
                     sub = SUB_INPUT_TEST;
                 } else {
                     sub = SUB_YOUTUBE;
-                    if (g_yt_count == 0) yt_search(g_yt_query);
+                    if (g_yt_count == 0) yt_search(&fb, in_fds, in_cnt, g_yt_query);
                 }
             }
         } else if (rail == RAIL_SYS) {
