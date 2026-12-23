@@ -437,9 +437,10 @@ static int count_wrapped_lines(const HdFont *font, int max_w, const char *s) {
 }
 
 static int max_chat_scroll(const Framebuffer *fb) {
-    int mw = fb->width - 230;
+    int mw = g_has_session ? (fb->width - 70) : (fb->width - 230);
+    int top_y = g_has_session ? 80 : 180;
     int total = count_wrapped_lines(&FONT_MD, mw - 28, g_chat_output);
-    int vis = (388 - 180) / FONT_MD.line_h;
+    int vis = (388 - top_y) / FONT_MD.line_h;
     if (vis < 1) vis = 1;
     return (total > vis) ? (total - vis) : 0;
 }
@@ -1202,54 +1203,73 @@ static void draw_ide_chrome(Framebuffer *fb, RailTab active_rail,
 
 static void draw_agent_pane(Framebuffer *fb, int cursor, int focus_main) {
     const Theme *th = &THEMES[g_theme_idx];
+    (void)focus_main;
 
-    for (int i = 0; i < NUM_PROMPTS; i++) {
-        int y = 76 + i * 44;
-        if (i == cursor && !focus_main) {
-            fb_fill_rrect(fb, 56, y, 142, 36, 8, th->card_hi);
-            fb_fill_rrect(fb, 56, y + 6, 3, 24, 1, th->accent);
-            fb_draw_rrect(fb, 56, y, 142, 36, 8, th->border);
-            fb_draw_hd_text(fb, &FONT_SM, 66, y + 11, 126, g_home_prompts[i], th->text);
-        } else {
-            fb_draw_hd_text(fb, &FONT_SM, 66, y + 11, 126, g_home_prompts[i], th->dim);
+    if (!g_has_session) {
+        for (int i = 0; i < NUM_PROMPTS; i++) {
+            int y = 76 + i * 44;
+            if (i == cursor) {
+                fb_fill_rrect(fb, 56, y, 142, 36, 8, th->card_hi);
+                fb_fill_rrect(fb, 56, y + 6, 3, 24, 1, th->accent);
+                fb_draw_rrect(fb, 56, y, 142, 36, 8, th->border);
+                fb_draw_hd_text(fb, &FONT_SM, 66, y + 11, 126, g_home_prompts[i], th->text);
+            } else {
+                fb_draw_hd_text(fb, &FONT_SM, 66, y + 11, 126, g_home_prompts[i], th->dim);
+            }
         }
+
+        fb_fill_rrect(fb, 56, 392, 142, 54, 10, th->card);
+        fb_draw_rrect(fb, 56, 392, 142, 54, 10, th->border);
+        fb_draw_hd_text(fb, &FONT_SM, 66, 402, 124, "X: Type Prompt", th->accent);
+        fb_draw_hd_text(fb, &FONT_SM, 66, 421, 124, "Y: New Prompts", th->dim);
+
+        int mx = 218, mw = fb->width - 230;
+        fb_fill_rrect(fb, mx, 50, mw, 118, 10, th->card);
+        fb_fill_rrect(fb, mx, 56, 3, 106, 1, th->accent);
+        fb_draw_rrect(fb, mx, 50, mw, 118, 10, th->accent);
+        fb_draw_hd_text(fb, &FONT_SM, mx + 14, 58, 180, "SELECTED PROMPT", th->accent);
+        fb_draw_hd_wrapped(fb, &FONT_MD, mx + 14, 80, mw - 28, 162, g_home_prompts[cursor], th->text, 0);
+
+        fb_fill_rrect(fb, mx, 180, mw, 266, 10, th->panel);
+        fb_draw_rrect(fb, mx, 180, mw, 266, 10, th->border);
+        fb_blit_rgba(fb, mx + (mw - AGY_LOGO_44_W) / 2, 214, AGY_LOGO_44_W, AGY_LOGO_44_H, AGY_LOGO_44_RGBA);
+        const char *h1 = "Start an Offline Agent Session";
+        int w1 = hd_text_width(&FONT_MD, h1);
+        fb_draw_hd_text(fb, &FONT_MD, mx + (mw - w1) / 2, 278, mw - 24, h1, th->text);
+        const char *h2 = "Press A to run the selected prompt";
+        int w2 = hd_text_width(&FONT_SM, h2);
+        fb_draw_hd_text(fb, &FONT_SM, mx + (mw - w2) / 2, 310, mw - 24, h2, th->dim);
+        const char *h3 = "Press X to type   |   Y to refresh 5 prompts";
+        int w3 = hd_text_width(&FONT_SM, h3);
+        fb_draw_hd_text(fb, &FONT_SM, mx + (mw - w3) / 2, 334, mw - 24, h3, th->accent2);
+        return;
     }
 
-    fb_fill_rrect(fb, 56, 392, 142, 54, 10, th->card);
-    fb_draw_rrect(fb, 56, 392, 142, 54, 10, th->border);
-    fb_draw_hd_text(fb, &FONT_SM, 66, 402, 124, "X: Type Prompt", th->accent);
-    fb_draw_hd_text(fb, &FONT_SM, 66, 421, 124, "Y: New Prompts", th->dim);
-
-    int mx = 218, mw = fb->width - 230;
-    const char *shown_prompt = (!focus_main && !g_is_thinking) ? g_home_prompts[cursor] : g_last_prompt;
-    fb_fill_rrect(fb, mx, 50, mw, 90, 10, th->card);
-    fb_fill_rrect(fb, mx, 56, 3, 78, 1, th->accent);
-    fb_draw_rrect(fb, mx, 50, mw, 90, 10, !focus_main ? th->accent : th->border);
-    fb_draw_hd_text(fb, &FONT_SM, mx + 14, 56, 180, !focus_main ? "SELECTED PROMPT" : "YOU", th->accent);
-    fb_draw_hd_wrapped(fb, &FONT_SM, mx + 14, 76, mw - 28, 136, shown_prompt, th->text, 0);
-
-    fb_fill_rrect(fb, mx, 148, mw, 246, 10, th->card);
-    fb_fill_rrect(fb, mx, 154, 3, 234, 1, g_is_thinking ? th->accent : th->ok);
-    fb_draw_rrect(fb, mx, 148, mw, 246, 10, focus_main ? th->accent : th->border);
+    int mx = 58, mw = fb->width - 70;
+    fb_fill_rrect(fb, mx, 48, mw, 346, 10, th->card);
+    fb_fill_rrect(fb, mx, 54, 3, 334, 1, g_is_thinking ? th->accent : th->ok);
+    fb_draw_rrect(fb, mx, 48, mw, 346, 10, th->border);
     if (g_is_thinking) {
-        draw_thinking_dots(fb, mx + 14, 156, g_think_frame, th->accent, th->border);
+        draw_thinking_dots(fb, mx + 14, 56, g_think_frame, th->accent, th->border);
         char thdr[64];
         snprintf(thdr, sizeof(thdr), "Thinking  %.1fs", g_think_elapsed);
-        fb_draw_hd_text(fb, &FONT_SM, mx + 32, 156, 260, thdr, th->accent2);
+        fb_draw_hd_text(fb, &FONT_SM, mx + 32, 56, 260, thdr, th->accent2);
     } else {
-        fb_draw_hd_text(fb, &FONT_SM, mx + 14, 156, 200, "ANTIGRAVITY AGENT", th->ok);
+        fb_draw_hd_text(fb, &FONT_SM, mx + 14, 56, 220, "ANTIGRAVITY SESSION", th->ok);
+        fb_draw_hd_text(fb, &FONT_XS, mx + mw - 148, 58, 140, "Y: New Session", th->dim);
     }
-    fb_draw_hd_wrapped(fb, &FONT_MD, mx + 14, 180, mw - 28, 388, g_chat_output, th->text, g_chat_scroll);
+    fb_fill_rect_rgb(fb, mx + 12, 74, mw - 24, 1, th->border);
+    fb_draw_hd_wrapped(fb, &FONT_MD, mx + 14, 80, mw - 28, 388, g_chat_output, th->text, g_chat_scroll);
 
-    fb_draw_hd_text(fb, &FONT_XS, mx + 2, 400, mw, "FOLLOW-UPS  (L2/R2: Select  |  A: Ask  |  X: Type)", th->dim);
-    int gap = 6;
+    fb_draw_hd_text(fb, &FONT_XS, mx + 2, 400, mw, "FOLLOW-UPS  (L2/R2: Select  |  A: Ask  |  X: Type  |  Y: New Session)", th->dim);
+    int gap = 8;
     int cw = (mw - gap * 2) / 3;
     for (int i = 0; i < 3; i++) {
         int cx = mx + i * (cw + gap);
         int sel = (i == g_followup_idx);
-        fb_fill_rrect(fb, cx, 416, cw, 30, 8, sel ? th->card_hi : th->panel);
-        fb_draw_rrect(fb, cx, 416, cw, 30, 8, sel ? th->accent : th->border);
-        fb_draw_hd_text(fb, &FONT_XS, cx + 8, 425, cw - 16, g_followups[i], sel ? th->text : th->dim);
+        fb_fill_rrect(fb, cx, 416, cw, 32, 8, sel ? th->card_hi : th->panel);
+        fb_draw_rrect(fb, cx, 416, cw, 32, 8, sel ? th->accent : th->border);
+        fb_draw_hd_text(fb, &FONT_SM, cx + 10, 424, cw - 20, g_followups[i], sel ? th->text : th->dim);
     }
 }
 
@@ -1313,8 +1333,7 @@ static void run_llm_prompt(Framebuffer *fb, const char *prompt, int cursor, int 
         base_pos = cur_len + (size_t)snprintf(g_chat_output + cur_len, sizeof(g_chat_output) - cur_len,
                                               "\n\n> %s\n", prompt);
     } else {
-        g_chat_output[0] = '\0';
-        base_pos = 0;
+        base_pos = (size_t)snprintf(g_chat_output, sizeof(g_chat_output), "> %s\n", prompt);
         g_has_session = 1;
     }
     snprintf(g_chat_output + base_pos, sizeof(g_chat_output) - base_pos, "Loading %s...", g_models[g_selected_model].name);
@@ -1331,7 +1350,7 @@ static void run_llm_prompt(Framebuffer *fb, const char *prompt, int cursor, int 
         g_think_elapsed = (double)(t1.tv_sec - t0.tv_sec) + (double)(t1.tv_usec - t0.tv_usec) * 1e-6;
         g_think_frame++;
         g_chat_scroll = max_chat_scroll(fb);
-        draw_ide_chrome(fb, RAIL_AI, "B: Stop   |   Streaming response...", 1, 1);
+        draw_ide_chrome(fb, RAIL_AI, "B: Stop   |   Streaming response...", 1, 0);
         draw_agent_pane(fb, cursor, 1);
         fb_present(fb);
 
@@ -1508,8 +1527,10 @@ int main(void) {
             fb_draw_hd_text(&fb, &FONT_SM, mx + 22, 412, mw - 44, "Native /dev/retroid_input + mtk-kpd", th->dim);
         } else if (rail == RAIL_AI) {
             draw_ide_chrome(&fb, RAIL_AI,
-                            focus_main ? "Up/Down: Scroll   Left: Prompts   X: Type" : "A: Run   X: Type   Y: New Prompts   L1/R1: View",
-                            focus_main, 1);
+                            g_has_session
+                                ? "U/D: Scroll   L2/R2: Follow-up   A: Ask   X: Type   Y: New Session"
+                                : "U/D: Prompt   A: Start Session   X: Type   Y: Refresh   L1/R1: View",
+                            g_has_session, !g_has_session);
             draw_agent_pane(&fb, cursor, focus_main);
         } else if (rail == RAIL_MODELS) {
             draw_ide_chrome(&fb, RAIL_MODELS, "A: Activate Model   Y: Rescan   L1/R1: View", 0, 1);
@@ -1670,6 +1691,8 @@ int main(void) {
             rail = RAIL_AI;
             cursor = 0;
             focus_main = 0;
+            g_has_session = 0;
+            g_prev_context[0] = '\0';
             start_prompt_gen();
             continue;
         }
@@ -1735,20 +1758,27 @@ int main(void) {
             (void)b;
         } else if (rail == RAIL_AI) {
             if (b == UI_X) { sub = SUB_AI_OSK; g_custom_prompt[0] = '\0'; }
-            else if (b == UI_Y) { start_prompt_gen(); }
-            else if (b == UI_L2) { g_followup_idx = (g_followup_idx + 2) % 3; focus_main = 1; }
-            else if (b == UI_R2) { g_followup_idx = (g_followup_idx + 1) % 3; focus_main = 1; }
-            else if (b == UI_RIGHT) focus_main = 1;
-            else if (b == UI_LEFT || b == UI_B) focus_main = 0;
-            else if (focus_main) {
-                if (b == UI_UP && g_chat_scroll > 0) g_chat_scroll--;
-                else if (b == UI_DOWN && g_chat_scroll < max_chat_scroll(&fb)) g_chat_scroll++;
-                else if (b == UI_A || b == UI_START) {
+            else if (g_has_session) {
+                if (b == UI_Y) {
+                    g_has_session = 0;
+                    g_prev_context[0] = '\0';
+                    focus_main = 0;
+                    start_prompt_gen();
+                } else if (b == UI_L2) {
+                    g_followup_idx = (g_followup_idx + 2) % 3;
+                } else if (b == UI_R2) {
+                    g_followup_idx = (g_followup_idx + 1) % 3;
+                } else if (b == UI_UP && g_chat_scroll > 0) {
+                    g_chat_scroll--;
+                } else if (b == UI_DOWN && g_chat_scroll < max_chat_scroll(&fb)) {
+                    g_chat_scroll++;
+                } else if (b == UI_A || b == UI_START) {
                     stop_prompt_gen();
                     run_llm_prompt(&fb, g_followups[g_followup_idx], cursor, in_fds, in_cnt, 1);
                 }
             } else {
-                if (b == UI_UP) cursor = (cursor + NUM_PROMPTS - 1) % NUM_PROMPTS;
+                if (b == UI_Y) start_prompt_gen();
+                else if (b == UI_UP) cursor = (cursor + NUM_PROMPTS - 1) % NUM_PROMPTS;
                 else if (b == UI_DOWN) cursor = (cursor + 1) % NUM_PROMPTS;
                 else if (b == UI_A || b == UI_START) {
                     focus_main = 1;
