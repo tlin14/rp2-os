@@ -776,6 +776,9 @@ static double mono_now(void) {
 }
 
 static UiButton poll_button(int fds[MAX_EVENTS], int count) {
+    UiButton gb = poll_retroid_gpio();
+    if (gb != UI_NONE) return gb;
+
     if (g_power_held && (mono_now() - g_power_down_ts) >= 8.0) {
         sync();
         reboot(RB_POWER_OFF);
