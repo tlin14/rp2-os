@@ -945,38 +945,59 @@ static void stop_prompt_gen(void) {
     if (g_pgen_pid > 0) { kill(g_pgen_pid, SIGTERM); waitpid(g_pgen_pid, NULL, 0); g_pgen_pid = -1; }
 }
 
+static pid_t g_daemon_pid = -1;
+static int g_daemon_in = -1;
+static int g_daemon_out = -1;
+static int g_daemon_model = -1;
+
+static void stop_llm_daemon(void) {
+    if (g_daemon_in >= 0) { close(g_daemon_in); g_daemon_in = -1; }
+    if (g_daemon_out >= 0) { close(g_daemon_out); g_daemon_out = -1; }
+    if (g_daemon_pid > 0) { kill(g_daemon_pid, SIGTERM); waitpid(g_daemon_pid, NULL, 0); g_daemon_pid = -1; }
+    g_daemon_model = -1;
+}
+
+static int ensure_llm_daemon(int model_idx) {
+    if (g_daemon_pid > 0 && g_daemon_model == model_idx) return 0;
+    stop_llm_daemon();
+    if (model_idx < 0 || model_idx >= g_model_count || !g_models[model_idx].is_rp2m) return -1;
+
+    int in_p[2], out_p[2];
+    if (pipe(in_p) < 0) return -1;
+    if (pipe(out_p) < 0) { close(in_p[0]); close(in_p[1]); return -1; }
+
+    pid_t pid = fork();
+    if (pid < 0) {
+        close(in_p[0]); close(in_p[1]); close(out_p[0]); close(out_p[1]);
+        return -1;
+    }
+    if (pid == 0) {
+        close(in_p[1]);
+        close(out_p[0]);
+        dup2(in_p[0], STDIN_FILENO);
+        dup2(out_p[1], STDOUT_FILENO);
+        int dn = open("/dev/null", O_WRONLY);
+        if (dn >= 0) { dup2(dn, STDERR_FILENO); close(dn); }
+        close(in_p[0]);
+        close(out_p[1]);
+        execl(RP2LLM_BIN, RP2LLM_BIN, "--interactive",
+              "-m", g_models[model_idx].path,
+              "-t", "4", "-n", "128", "--temp", "0.6", (char *)NULL);
+        _exit(127);
+    }
+    close(in_p[0]);
+    close(out_p[1]);
+    fcntl(out_p[0], F_SETFL, O_NONBLOCK);
+    g_daemon_pid = pid;
+    g_daemon_in = in_p[1];
+    g_daemon_out = out_p[0];
+    g_daemon_model = model_idx;
+    return 1;
+}
+
 static void start_prompt_gen(void) {
     stop_prompt_gen();
     shuffle_fallback_prompts();
-    if (g_model_count == 0) return;
-
-    int pfd[2];
-    if (pipe(pfd) < 0) return;
-    pid_t pid = fork();
-    if (pid < 0) { close(pfd[0]); close(pfd[1]); return; }
-    if (pid == 0) {
-        close(pfd[0]);
-        dup2(pfd[1], STDOUT_FILENO);
-        int dn = open("/dev/null", O_WRONLY);
-        if (dn >= 0) { dup2(dn, STDERR_FILENO); close(dn); }
-        close(pfd[1]);
-        const char *meta = "List 5 short creative questions to ask an offline AI assistant, one per line, max 6 words each, no numbering:";
-        if (g_models[g_selected_model].is_rp2m && access(RP2LLM_BIN, X_OK) == 0) {
-            execl(RP2LLM_BIN, RP2LLM_BIN, "-m", g_models[g_selected_model].path,
-                  "-t", "4", "-n", "64", "--temp", "0.9", "-p", meta, (char *)NULL);
-        } else {
-            execl(LLAMA_BIN, LLAMA_BIN, "-m", g_models[g_selected_model].path,
-                  "-t", "4", "-c", "256", "-n", "64", "--temp", "0.9",
-                  "--no-display-prompt", "--single-turn", "-p", meta, (char *)NULL);
-        }
-        _exit(127);
-    }
-    close(pfd[1]);
-    fcntl(pfd[0], F_SETFL, O_NONBLOCK);
-    g_pgen_fd = pfd[0];
-    g_pgen_pid = pid;
-    g_pgen_len = 0;
-    g_pgen_buf[0] = '\0';
 }
 
 static void poll_prompt_gen(void) {
@@ -1332,44 +1353,45 @@ static void run_llm_prompt(Framebuffer *fb, const char *prompt, int cursor, int 
         return;
     }
 
-    char full_prompt[1024];
-    if (is_followup && g_prev_context[0] != '\0') {
-        snprintf(full_prompt, sizeof(full_prompt), "Context: %s\nFollow-up: %s", g_prev_context, prompt);
+    int use_daemon = g_models[g_selected_model].is_rp2m && access(RP2LLM_BIN, X_OK) == 0;
+    pid_t oneshot_pid = -1;
+    int read_fd = -1;
+    int wait_ready = 0;
+
+    if (use_daemon) {
+        int st = ensure_llm_daemon(g_selected_model);
+        if (st < 0) return;
+        wait_ready = (st == 1);
+        read_fd = g_daemon_out;
     } else {
-        snprintf(full_prompt, sizeof(full_prompt), "%s", prompt);
-    }
-
-    int pfd[2];
-    if (pipe(pfd) < 0) return;
-
-    pid_t pid = fork();
-    if (pid < 0) {
-        close(pfd[0]);
-        close(pfd[1]);
-        return;
-    }
-    if (pid == 0) {
-        close(pfd[0]);
-        dup2(pfd[1], STDOUT_FILENO);
-        int dn = open("/dev/null", O_WRONLY);
-        if (dn >= 0) { dup2(dn, STDERR_FILENO); close(dn); }
-        close(pfd[1]);
-        if (g_models[g_selected_model].is_rp2m && access(RP2LLM_BIN, X_OK) == 0) {
-            execl(RP2LLM_BIN, RP2LLM_BIN,
-                  "-m", g_models[g_selected_model].path,
-                  "-t", "4", "-n", "128", "--temp", "0.6",
-                  "-p", full_prompt, (char *)NULL);
+        stop_llm_daemon();
+        char full_prompt[1024];
+        if (is_followup && g_prev_context[0] != '\0') {
+            snprintf(full_prompt, sizeof(full_prompt), "Context: %s\nFollow-up: %s", g_prev_context, prompt);
         } else {
+            snprintf(full_prompt, sizeof(full_prompt), "%s", prompt);
+        }
+        int pfd[2];
+        if (pipe(pfd) < 0) return;
+        oneshot_pid = fork();
+        if (oneshot_pid < 0) { close(pfd[0]); close(pfd[1]); return; }
+        if (oneshot_pid == 0) {
+            close(pfd[0]);
+            dup2(pfd[1], STDOUT_FILENO);
+            int dn = open("/dev/null", O_WRONLY);
+            if (dn >= 0) { dup2(dn, STDERR_FILENO); close(dn); }
+            close(pfd[1]);
             execl(LLAMA_BIN, LLAMA_BIN,
                   "-m", g_models[g_selected_model].path,
                   "-t", "4", "-c", "512", "-n", "128",
                   "--temp", "0.6", "--no-display-prompt", "--single-turn",
                   "-p", full_prompt, (char *)NULL);
+            _exit(127);
         }
-        _exit(127);
+        close(pfd[1]);
+        fcntl(pfd[0], F_SETFL, O_NONBLOCK);
+        read_fd = pfd[0];
     }
-    close(pfd[1]);
-    fcntl(pfd[0], F_SETFL, O_NONBLOCK);
 
     snprintf(g_last_prompt, sizeof(g_last_prompt), "%s", prompt);
     g_is_thinking = 1;
@@ -1389,16 +1411,38 @@ static void run_llm_prompt(Framebuffer *fb, const char *prompt, int cursor, int 
         base_pos = (size_t)snprintf(g_chat_output, sizeof(g_chat_output), "> %s\n", prompt);
         g_has_session = 1;
     }
-    snprintf(g_chat_output + base_pos, sizeof(g_chat_output) - base_pos, "Loading %s...", g_models[g_selected_model].name);
+    snprintf(g_chat_output + base_pos, sizeof(g_chat_output) - base_pos,
+             wait_ready ? "Loading %s..." : "Thinking...", g_models[g_selected_model].name);
     g_chat_scroll = max_chat_scroll(fb);
+
+    int sent_prompt = !use_daemon;
+    int sent_reset = !use_daemon || is_followup;
 
     struct timeval t0, t1;
     gettimeofday(&t0, NULL);
     size_t pos = base_pos;
     int got_first = 0;
     int chars_rx = 0;
+    int stopped = 0;
 
     while (1) {
+        if (use_daemon && !wait_ready && !sent_reset) {
+            (void)write(g_daemon_in, "/reset\n", 7);
+            sent_reset = 1;
+            wait_ready = 1;
+        }
+        if (use_daemon && !wait_ready && sent_reset && !sent_prompt) {
+            char line[512];
+            size_t li = 0;
+            for (const char *p = prompt; *p && li + 2 < sizeof(line); p++) {
+                line[li++] = (*p == '\n' || *p == '\r') ? ' ' : *p;
+            }
+            line[li++] = '\n';
+            (void)write(g_daemon_in, line, li);
+            sent_prompt = 1;
+            gettimeofday(&t0, NULL);
+        }
+
         gettimeofday(&t1, NULL);
         g_think_elapsed = (double)(t1.tv_sec - t0.tv_sec) + (double)(t1.tv_usec - t0.tv_usec) * 1e-6;
         g_think_frame++;
@@ -1409,14 +1453,14 @@ static void run_llm_prompt(Framebuffer *fb, const char *prompt, int cursor, int 
 
         UiButton b = poll_retroid_gpio();
         if (b == UI_B || b == UI_HOME) {
-            kill(pid, SIGTERM);
+            stopped = 1;
             break;
         }
 
         fd_set rfds;
         FD_ZERO(&rfds);
-        FD_SET(pfd[0], &rfds);
-        int maxfd = pfd[0];
+        FD_SET(read_fd, &rfds);
+        int maxfd = read_fd;
         for (int i = 0; i < in_cnt; i++) {
             FD_SET(in_fds[i], &rfds);
             if (in_fds[i] > maxfd) maxfd = in_fds[i];
@@ -1424,43 +1468,61 @@ static void run_llm_prompt(Framebuffer *fb, const char *prompt, int cursor, int 
         struct timeval tv = { 0, 80000 };
         int sel = select(maxfd + 1, &rfds, NULL, NULL, &tv);
         if (sel > 0) {
-            int stop_req = 0;
             for (int i = 0; i < in_cnt; i++) {
                 if (!FD_ISSET(in_fds[i], &rfds)) continue;
                 struct input_event ev;
                 while (read(in_fds[i], &ev, sizeof(ev)) == (ssize_t)sizeof(ev)) {
                     if (ev.type == EV_KEY && ev.value == 1 &&
                         (ev.code == KEY_X || ev.code == KEY_ESC || ev.code == BTN_EAST || ev.code == KEY_H)) {
-                        stop_req = 1;
+                        stopped = 1;
                     }
                 }
             }
-            if (stop_req) {
-                kill(pid, SIGTERM);
-                break;
-            }
-            if (FD_ISSET(pfd[0], &rfds)) {
+            if (stopped) break;
+            if (FD_ISSET(read_fd, &rfds)) {
                 char buf[128];
-                ssize_t n = read(pfd[0], buf, sizeof(buf));
-                if (n <= 0) break;
-                if (!got_first) {
-                    got_first = 1;
-                    pos = base_pos;
-                    g_chat_output[pos] = '\0';
+                ssize_t n = read(read_fd, buf, sizeof(buf));
+                if (n <= 0) {
+                    if (use_daemon) stop_llm_daemon();
+                    break;
                 }
-                if (pos + (size_t)n < sizeof(g_chat_output) - 1) {
-                    memcpy(g_chat_output + pos, buf, (size_t)n);
-                    pos += (size_t)n;
-                    g_chat_output[pos] = '\0';
-                    chars_rx += (int)n;
+                int turn_done = 0;
+                for (ssize_t k = 0; k < n; k++) {
+                    if (buf[k] == 4) {
+                        if (wait_ready) {
+                            wait_ready = 0;
+                        } else {
+                            turn_done = 1;
+                        }
+                        continue;
+                    }
+                    if (!sent_prompt) continue;
+                    if (!got_first) {
+                        got_first = 1;
+                        pos = base_pos;
+                        g_chat_output[pos] = '\0';
+                    }
+                    if (pos + 1 < sizeof(g_chat_output) - 1) {
+                        g_chat_output[pos++] = buf[k];
+                        g_chat_output[pos] = '\0';
+                        chars_rx++;
+                    }
                 }
-                if (g_think_elapsed > 0.2) g_last_tps = ((double)chars_rx / 4.0) / g_think_elapsed;
+                if (g_think_elapsed > 0.2 && chars_rx > 0) g_last_tps = ((double)chars_rx / 4.0) / g_think_elapsed;
+                if (turn_done) break;
             }
         }
     }
 
-    close(pfd[0]);
-    waitpid(pid, NULL, 0);
+    if (stopped) {
+        if (use_daemon) stop_llm_daemon();
+        else if (oneshot_pid > 0) kill(oneshot_pid, SIGTERM);
+    }
+    if (!use_daemon) {
+        close(read_fd);
+        if (oneshot_pid > 0) waitpid(oneshot_pid, NULL, 0);
+    }
+
     g_is_thinking = 0;
     if (!got_first) {
         snprintf(g_chat_output + base_pos, sizeof(g_chat_output) - base_pos, "(Stopped or empty response)");
@@ -1881,7 +1943,9 @@ int main(void) {
                 if (b == UI_UP) cursor = (cursor + g_model_count - 1) % g_model_count;
                 else if (b == UI_DOWN) cursor = (cursor + 1) % g_model_count;
                 else if (b == UI_A || b == UI_START) {
+                    if (g_selected_model != cursor) stop_llm_daemon();
                     g_selected_model = cursor;
+                    g_has_session = 0;
                     rail = RAIL_AI;
                     cursor = 0;
                     start_prompt_gen();

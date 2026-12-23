@@ -255,8 +255,10 @@ static void *pool_worker(void *p) {
     int tid = pa->tid;
     uint32_t local_gen = 0;
     while (1) {
+        int spins = 0;
         while (__atomic_load_n(&pool->gen, __ATOMIC_ACQUIRE) == local_gen) {
             if (__atomic_load_n(&pool->stop, __ATOMIC_RELAXED)) return NULL;
+            if (++spins > 20000) usleep(1000);
         }
         local_gen++;
         int n = pool->job.out_dim;
@@ -669,6 +671,92 @@ static int sample_temp(float *logits, uint32_t v, float temp, uint64_t *rng) {
     return sample_argmax(logits, v);
 }
 
+static int encode_chat_turn(const Rp2Model *m, const char *prompt, int kv_pos, int *toks) {
+    int n = 0;
+    if (m->h.arch_id == 1) {
+        int im_start = find_token(m, "<|im_start|>", 12);
+        int im_end = find_token(m, "<|im_end|>", 10);
+        if (im_start >= 0 && im_end >= 0) {
+            if (kv_pos > 0) {
+                toks[n++] = im_end;
+                n += encode_greedy(m, "\n", toks + n, 4);
+            }
+            toks[n++] = im_start;
+            n += encode_greedy(m, "user\n", toks + n, 16);
+            n += encode_greedy(m, prompt, toks + n, 180);
+            toks[n++] = im_end;
+            n += encode_greedy(m, "\n", toks + n, 4);
+            toks[n++] = im_start;
+            n += encode_greedy(m, "assistant\n<think>\n\n</think>\n\n", toks + n, 32);
+        }
+    } else {
+        int sh = find_token(m, "<|start_header_id|>", 19);
+        int eh = find_token(m, "<|end_header_id|>", 17);
+        int eot = find_token(m, "<|eot_id|>", 10);
+        if (sh >= 0 && eh >= 0 && eot >= 0) {
+            if (kv_pos == 0) toks[n++] = (int)m->h.bos_id;
+            else toks[n++] = eot;
+            toks[n++] = sh;
+            n += encode_greedy(m, "user", toks + n, 8);
+            toks[n++] = eh;
+            n += encode_greedy(m, "\n\n", toks + n, 4);
+            n += encode_greedy(m, prompt, toks + n, 180);
+            toks[n++] = eot;
+            toks[n++] = sh;
+            n += encode_greedy(m, "assistant", toks + n, 8);
+            toks[n++] = eh;
+            n += encode_greedy(m, "\n\n", toks + n, 4);
+        }
+    }
+    if (n == 0) {
+        if (kv_pos == 0) toks[n++] = (int)m->h.bos_id;
+        n += encode_greedy(m, prompt, toks + n, 200);
+    }
+    return n;
+}
+
+static void run_turn(Rp2Model *m, RunState *st, SpinPool *pool, int *kv_pos,
+                     const char *prompt, int n_predict, float temp, uint64_t *rng,
+                     int bench, double load_ms) {
+    int prompt_toks[256];
+    int n_prompt = encode_chat_turn(m, prompt, *kv_pos, prompt_toks);
+    if (*kv_pos + n_prompt + 8 >= MAX_SEQ) {
+        *kv_pos = 0;
+        n_prompt = encode_chat_turn(m, prompt, 0, prompt_toks);
+    }
+
+    double t_pf0 = now_sec();
+    for (int i = 0; i < n_prompt; i++) {
+        forward_token(m, st, pool, prompt_toks[i], *kv_pos + i, i == n_prompt - 1);
+    }
+    *kv_pos += n_prompt;
+    double pf_sec = now_sec() - t_pf0;
+
+    int next = sample_temp(st->logits, m->h.vocab_size, temp, rng);
+    int gen = 0;
+    double t_gen0 = now_sec();
+
+    for (int step = 0; step < n_predict && *kv_pos < MAX_SEQ - 2; step++) {
+        if (next == (int)m->h.eos_id) break;
+        if (m->h.arch_id == 1 && strcmp(m->vocab[next], "<|im_end|>") == 0) break;
+        if (m->h.arch_id == 0 && strcmp(m->vocab[next], "<|eot_id|>") == 0) break;
+        print_token(m->vocab[next]);
+        gen++;
+        if (step + 1 >= n_predict) { (*kv_pos)++; break; }
+        forward_token(m, st, pool, next, *kv_pos, 1);
+        (*kv_pos)++;
+        next = sample_temp(st->logits, m->h.vocab_size, temp, rng);
+    }
+    double gen_sec = now_sec() - t_gen0;
+
+    if (bench) {
+        putchar('\n');
+        fflush(stdout);
+        fprintf(stderr, "[rp2-llm] load=%.1fms prefill=%d toks (%.2f tok/s) gen=%d toks (%.2f tok/s)\n",
+                load_ms, n_prompt, (double)n_prompt / pf_sec, gen, gen > 0 ? (double)gen / gen_sec : 0.0);
+    }
+}
+
 int main(int argc, char **argv) {
     const char *model_path = NULL;
     const char *prompt = "Explain how an ARM CPU executes instructions in 3 concise bullet points.";
@@ -676,6 +764,7 @@ int main(int argc, char **argv) {
     int n_threads = 4;
     float temp = 0.0f;
     int bench = 0;
+    int interactive = 0;
 
     for (int i = 1; i < argc; i++) {
         if (strcmp(argv[i], "-m") == 0 && i + 1 < argc) model_path = argv[++i];
@@ -684,9 +773,10 @@ int main(int argc, char **argv) {
         else if (strcmp(argv[i], "-t") == 0 && i + 1 < argc) n_threads = atoi(argv[++i]);
         else if (strcmp(argv[i], "--temp") == 0 && i + 1 < argc) temp = strtof(argv[++i], NULL);
         else if (strcmp(argv[i], "--bench") == 0) bench = 1;
+        else if (strcmp(argv[i], "--interactive") == 0) interactive = 1;
     }
     if (!model_path) {
-        fprintf(stderr, "Usage: %s -m <model.rp2m> [-p prompt] [-n tokens] [-t threads] [--temp f] [--bench]\n", argv[0]);
+        fprintf(stderr, "Usage: %s -m <model.rp2m> [-p prompt] [-n tokens] [-t threads] [--temp f] [--bench] [--interactive]\n", argv[0]);
         return 1;
     }
 
@@ -703,71 +793,31 @@ int main(int argc, char **argv) {
     pool_init(&pool, n_threads);
     double load_ms = (now_sec() - t_load0) * 1000.0;
 
-    int prompt_toks[256];
-    int n_prompt = 0;
-    if (m.h.arch_id == 1) {
-        int im_start = find_token(&m, "<|im_start|>", 12);
-        int im_end = find_token(&m, "<|im_end|>", 10);
-        if (im_start >= 0 && im_end >= 0) {
-            prompt_toks[n_prompt++] = im_start;
-            n_prompt += encode_greedy(&m, "user\n", prompt_toks + n_prompt, 16);
-            n_prompt += encode_greedy(&m, prompt, prompt_toks + n_prompt, 180);
-            prompt_toks[n_prompt++] = im_end;
-            n_prompt += encode_greedy(&m, "\n", prompt_toks + n_prompt, 4);
-            prompt_toks[n_prompt++] = im_start;
-            n_prompt += encode_greedy(&m, "assistant\n<think>\n\n</think>\n\n", prompt_toks + n_prompt, 32);
+    uint64_t rng = (uint64_t)time(NULL) ^ (uint64_t)getpid();
+    int kv_pos = 0;
+
+    if (interactive) {
+        putchar(4);
+        fflush(stdout);
+        char line[1024];
+        while (fgets(line, sizeof(line), stdin) != NULL) {
+            size_t len = strlen(line);
+            while (len > 0 && (line[len - 1] == '\n' || line[len - 1] == '\r')) line[--len] = '\0';
+            if (strcmp(line, "/reset") == 0) {
+                kv_pos = 0;
+                putchar(4);
+                fflush(stdout);
+                continue;
+            }
+            if (len > 0) {
+                run_turn(&m, &st, &pool, &kv_pos, line, n_predict, temp, &rng, 0, load_ms);
+            }
+            putchar(4);
+            fflush(stdout);
         }
     } else {
-        int sh = find_token(&m, "<|start_header_id|>", 19);
-        int eh = find_token(&m, "<|end_header_id|>", 17);
-        int eot = find_token(&m, "<|eot_id|>", 10);
-        if (sh >= 0 && eh >= 0 && eot >= 0) {
-            prompt_toks[n_prompt++] = (int)m.h.bos_id;
-            prompt_toks[n_prompt++] = sh;
-            n_prompt += encode_greedy(&m, "user", prompt_toks + n_prompt, 8);
-            prompt_toks[n_prompt++] = eh;
-            n_prompt += encode_greedy(&m, "\n\n", prompt_toks + n_prompt, 4);
-            n_prompt += encode_greedy(&m, prompt, prompt_toks + n_prompt, 180);
-            prompt_toks[n_prompt++] = eot;
-            prompt_toks[n_prompt++] = sh;
-            n_prompt += encode_greedy(&m, "assistant", prompt_toks + n_prompt, 8);
-            prompt_toks[n_prompt++] = eh;
-            n_prompt += encode_greedy(&m, "\n\n", prompt_toks + n_prompt, 4);
-        }
-    }
-    if (n_prompt == 0) {
-        prompt_toks[n_prompt++] = (int)m.h.bos_id;
-        n_prompt += encode_greedy(&m, prompt, prompt_toks + n_prompt, 200);
-    }
-
-    double t_pf0 = now_sec();
-    for (int i = 0; i < n_prompt; i++) {
-        forward_token(&m, &st, &pool, prompt_toks[i], i, i == n_prompt - 1);
-    }
-    double pf_sec = now_sec() - t_pf0;
-
-    uint64_t rng = (uint64_t)time(NULL) ^ (uint64_t)getpid();
-    int next = sample_temp(st.logits, m.h.vocab_size, temp, &rng);
-    int gen = 0;
-    double t_gen0 = now_sec();
-
-    for (int step = 0; step < n_predict && (n_prompt + step) < MAX_SEQ - 1; step++) {
-        if (next == (int)m.h.eos_id) break;
-        if (m.h.arch_id == 1 && strcmp(m.vocab[next], "<|im_end|>") == 0) break;
-        if (m.h.arch_id == 0 && strcmp(m.vocab[next], "<|eot_id|>") == 0) break;
-        print_token(m.vocab[next]);
-        gen++;
-        if (step + 1 >= n_predict) break;
-        forward_token(&m, &st, &pool, next, n_prompt + step, 1);
-        next = sample_temp(st.logits, m.h.vocab_size, temp, &rng);
-    }
-    double gen_sec = now_sec() - t_gen0;
-    putchar('\n');
-    fflush(stdout);
-
-    if (bench) {
-        fprintf(stderr, "[rp2-llm] load=%.1fms prefill=%d toks (%.2f tok/s) gen=%d toks (%.2f tok/s)\n",
-                load_ms, n_prompt, (double)n_prompt / pf_sec, gen, gen > 0 ? (double)gen / gen_sec : 0.0);
+        run_turn(&m, &st, &pool, &kv_pos, prompt, n_predict, temp, &rng, bench, load_ms);
+        if (!bench) { putchar('\n'); fflush(stdout); }
     }
 
     pool_destroy(&pool);
