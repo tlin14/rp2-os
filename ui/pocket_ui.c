@@ -1012,6 +1012,8 @@ static int poll_power_key_only(int in_fds[MAX_EVENTS], int in_cnt, int timeout_m
     return woke;
 }
 
+static void read_battery_status(int *pct_out, int *charging_out);
+
 static void enter_sleep_mode(Framebuffer *fb, int in_fds[MAX_EVENTS], int in_cnt) {
     write_sysfs("/sys/class/leds/lcd-backlight/brightness", "0");
     set_indicator_leds(0);
@@ -1020,7 +1022,9 @@ static void enter_sleep_mode(Framebuffer *fb, int in_fds[MAX_EVENTS], int in_cnt
     usleep(200000);
     drain_input_events(in_fds, in_cnt);
 
-    int allow_mem = 1;
+    int bpct = 0, bchg = 0;
+    read_battery_status(&bpct, &bchg);
+    int allow_mem = !bchg;
     int did_mem = 0;
     while (1) {
         if (allow_mem) {
@@ -1032,6 +1036,8 @@ static void enter_sleep_mode(Framebuffer *fb, int in_fds[MAX_EVENTS], int in_cnt
                 if (r == 3 && (mono_now() - t0) > 0.3) {
                     did_mem = 1;
                     if (poll_power_key_only(in_fds, in_cnt, 180)) break;
+                    read_battery_status(&bpct, &bchg);
+                    if (bchg) allow_mem = 0;
                     continue;
                 }
             }
@@ -2105,7 +2111,6 @@ static void read_battery_status(int *pct_out, int *charging_out) {
     if (f) {
         int mv = 0;
         if (fscanf(f, "%d", &mv) == 1 && mv > 2500 && mv < 5000) {
-            if (*charging_out) mv -= 50;
             *pct_out = mv_to_pct(mv);
         }
         fclose(f);
