@@ -169,7 +169,53 @@ static const char *OSK_ROWS[4] = {
 };
 static int g_osk_r = 1;
 static int g_osk_c = 0;
+static int g_osk_sug_idx = 0;
 static char g_custom_prompt[128] = "";
+
+static const char *OSK_DICT[] = {
+    "HOW", "WHY", "WHAT", "EXPLAIN", "GIVE", "WRITE", "LIST", "COMPARE", "SUMMARIZE",
+    "EXAMPLE", "SIMPLE", "CODE", "LINUX", "CPU", "MEMORY", "FAST", "SHORT", "STEPS",
+    "MORE", "DETAIL", "ABOUT", "BEST", "BUILD", "FIX", "CREATE", "DESIGN", "HELP",
+    "TELL", "ME", "THE", "FOR", "WITH", "WITHOUT", "PROS", "CONS", "DIFFERENCE"
+};
+#define OSK_DICT_COUNT ((int)(sizeof(OSK_DICT) / sizeof(OSK_DICT[0])))
+
+static void get_osk_suggestions(const char *prompt, const char *out[3]) {
+    const char *last_sp = strrchr(prompt, ' ');
+    const char *prefix = last_sp ? (last_sp + 1) : prompt;
+    size_t plen = strlen(prefix);
+    int found = 0;
+    if (plen > 0) {
+        for (int i = 0; i < OSK_DICT_COUNT && found < 3; i++) {
+            if (strncmp(OSK_DICT[i], prefix, plen) == 0) out[found++] = OSK_DICT[i];
+        }
+    }
+    const char *defaults[3] = { "EXPLAIN", "EXAMPLE", "SUMMARIZE" };
+    if (prompt[0] == '\0') {
+        defaults[0] = "HOW"; defaults[1] = "EXPLAIN"; defaults[2] = "WRITE";
+    }
+    for (int i = 0; found < 3 && i < 3; i++) {
+        int dup = 0;
+        for (int j = 0; j < found; j++) if (strcmp(out[j], defaults[i]) == 0) dup = 1;
+        if (!dup) out[found++] = defaults[i];
+    }
+    for (int i = 0; found < 3 && i < OSK_DICT_COUNT; i++) {
+        int dup = 0;
+        for (int j = 0; j < found; j++) if (strcmp(out[j], OSK_DICT[i]) == 0) dup = 1;
+        if (!dup) out[found++] = OSK_DICT[i];
+    }
+}
+
+static void apply_osk_suggestion(const char *word) {
+    char *last_sp = strrchr(g_custom_prompt, ' ');
+    size_t keep = last_sp ? (size_t)(last_sp - g_custom_prompt + 1) : 0;
+    size_t wlen = strlen(word);
+    if (keep + wlen + 2 < sizeof(g_custom_prompt)) {
+        memcpy(g_custom_prompt + keep, word, wlen);
+        g_custom_prompt[keep + wlen] = ' ';
+        g_custom_prompt[keep + wlen + 1] = '\0';
+    }
+}
 
 typedef struct {
     char name[128];
@@ -1261,15 +1307,16 @@ static void draw_agent_pane(Framebuffer *fb, int cursor, int focus_main) {
     fb_fill_rect_rgb(fb, mx + 12, 74, mw - 24, 1, th->border);
     fb_draw_hd_wrapped(fb, &FONT_MD, mx + 14, 80, mw - 28, 388, g_chat_output, th->text, g_chat_scroll);
 
-    fb_draw_hd_text(fb, &FONT_XS, mx + 2, 400, mw, "FOLLOW-UPS  (L2/R2: Select  |  A: Ask  |  X: Type  |  Y: New Session)", th->dim);
-    int gap = 8;
-    int cw = (mw - gap * 2) / 3;
-    for (int i = 0; i < 3; i++) {
+    fb_draw_hd_text(fb, &FONT_XS, mx + 2, 400, mw, "Left/Right: Select   |   A: Send / Type   |   Up/Down: Scroll   |   Y: New Session", th->dim);
+    int gap = 6;
+    int cw = (mw - gap * 3) / 4;
+    for (int i = 0; i < 4; i++) {
         int cx = mx + i * (cw + gap);
         int sel = (i == g_followup_idx);
+        const char *label = (i < 3) ? g_followups[i] : "Type...";
         fb_fill_rrect(fb, cx, 416, cw, 32, 8, sel ? th->card_hi : th->panel);
         fb_draw_rrect(fb, cx, 416, cw, 32, 8, sel ? th->accent : th->border);
-        fb_draw_hd_text(fb, &FONT_SM, cx + 10, 424, cw - 20, g_followups[i], sel ? th->text : th->dim);
+        fb_draw_hd_text(fb, &FONT_XS, cx + 8, 426, cw - 14, label, sel ? (i == 3 ? th->accent2 : th->text) : th->dim);
     }
 }
 
@@ -1468,15 +1515,28 @@ int main(void) {
         }
 
         if (sub == SUB_AI_OSK) {
-            draw_ide_chrome(&fb, RAIL_AI, "A: Key   B: Delete   X: Space   Start: Send", 1, 1);
-            int mx = 218, mw = fb.width - 230;
-            fb_fill_rrect(&fb, mx, 80, mw, 76, 10, th->card);
-            fb_draw_rrect(&fb, mx, 80, mw, 76, 10, th->accent);
+            draw_ide_chrome(&fb, RAIL_AI, "Arrows: Move   A: Insert/Word   B: Del   X: Space   Start: Send", 1, 0);
+            int mx = 58, mw = fb.width - 70;
+            fb_fill_rrect(&fb, mx, 50, mw, 74, 10, th->card);
+            fb_draw_rrect(&fb, mx, 50, mw, 74, 10, th->accent);
             char pdisp[144];
             snprintf(pdisp, sizeof(pdisp), "> %s_", g_custom_prompt);
-            fb_draw_hd_wrapped(&fb, &FONT_MD, mx + 14, 92, mw - 28, 150, pdisp, th->text, 0);
+            fb_draw_hd_wrapped(&fb, &FONT_MD, mx + 14, 62, mw - 28, 118, pdisp, th->text, 0);
 
-            int kw = 40, kh = 54, ox = mx + 6, oy = 176;
+            const char *sugs[3];
+            get_osk_suggestions(g_custom_prompt, sugs);
+            int sgap = 8;
+            int sw = (mw - sgap * 2) / 3;
+            for (int i = 0; i < 3; i++) {
+                int sx = mx + i * (sw + sgap);
+                int sel = (g_osk_r == -1 && g_osk_sug_idx == i);
+                fb_fill_rrect(&fb, sx, 134, sw, 34, 8, sel ? th->accent : th->card);
+                fb_draw_rrect(&fb, sx, 134, sw, 34, 8, sel ? th->accent : th->border);
+                int tw = hd_text_width(&FONT_SM, sugs[i]);
+                fb_draw_hd_text(&fb, &FONT_SM, sx + (sw - tw) / 2, 144, sw - 12, sugs[i], sel ? th->bg : th->accent2);
+            }
+
+            int kw = 56, kh = 64, ox = mx + 6, oy = 180;
             for (int r = 0; r < 4; r++) {
                 for (int c = 0; c < 10; c++) {
                     int kx = ox + c * kw;
@@ -1484,12 +1544,12 @@ int main(void) {
                     char s[2] = { OSK_ROWS[r][c], '\0' };
                     int tw = hd_text_width(&FONT_MD, s);
                     if (r == g_osk_r && c == g_osk_c) {
-                        fb_fill_rrect(&fb, kx, ky, kw - 5, kh - 6, 8, th->accent);
-                        fb_draw_hd_text(&fb, &FONT_MD, kx + (kw - 5 - tw) / 2, ky + 15, kw, s, th->bg);
+                        fb_fill_rrect(&fb, kx, ky, kw - 6, kh - 8, 8, th->accent);
+                        fb_draw_hd_text(&fb, &FONT_MD, kx + (kw - 6 - tw) / 2, ky + 19, kw, s, th->bg);
                     } else {
-                        fb_fill_rrect(&fb, kx, ky, kw - 5, kh - 6, 8, th->card);
-                        fb_draw_rrect(&fb, kx, ky, kw - 5, kh - 6, 8, th->border);
-                        fb_draw_hd_text(&fb, &FONT_MD, kx + (kw - 5 - tw) / 2, ky + 15, kw, s, th->text);
+                        fb_fill_rrect(&fb, kx, ky, kw - 6, kh - 8, 8, th->card);
+                        fb_draw_rrect(&fb, kx, ky, kw - 6, kh - 8, 8, th->border);
+                        fb_draw_hd_text(&fb, &FONT_MD, kx + (kw - 6 - tw) / 2, ky + 19, kw, s, th->text);
                     }
                 }
             }
@@ -1713,15 +1773,31 @@ int main(void) {
         }
 
         if (sub == SUB_AI_OSK) {
-            if (b == UI_UP) g_osk_r = (g_osk_r + 3) % 4;
-            else if (b == UI_DOWN) g_osk_r = (g_osk_r + 1) % 4;
-            else if (b == UI_LEFT) g_osk_c = (g_osk_c + 9) % 10;
-            else if (b == UI_RIGHT) g_osk_c = (g_osk_c + 1) % 10;
-            else if (b == UI_A) {
-                size_t len = strlen(g_custom_prompt);
-                if (len + 1 < sizeof(g_custom_prompt)) {
-                    g_custom_prompt[len] = OSK_ROWS[g_osk_r][g_osk_c];
-                    g_custom_prompt[len + 1] = '\0';
+            if (b == UI_UP) {
+                if (g_osk_r == 0) { g_osk_r = -1; g_osk_sug_idx = g_osk_c / 4; if (g_osk_sug_idx > 2) g_osk_sug_idx = 2; }
+                else if (g_osk_r == -1) g_osk_r = 3;
+                else g_osk_r--;
+            } else if (b == UI_DOWN) {
+                if (g_osk_r == -1) g_osk_r = 0;
+                else if (g_osk_r == 3) g_osk_r = -1;
+                else g_osk_r++;
+            } else if (b == UI_LEFT) {
+                if (g_osk_r == -1) g_osk_sug_idx = (g_osk_sug_idx + 2) % 3;
+                else g_osk_c = (g_osk_c + 9) % 10;
+            } else if (b == UI_RIGHT) {
+                if (g_osk_r == -1) g_osk_sug_idx = (g_osk_sug_idx + 1) % 3;
+                else g_osk_c = (g_osk_c + 1) % 10;
+            } else if (b == UI_A) {
+                if (g_osk_r == -1) {
+                    const char *sugs[3];
+                    get_osk_suggestions(g_custom_prompt, sugs);
+                    apply_osk_suggestion(sugs[g_osk_sug_idx]);
+                } else {
+                    size_t len = strlen(g_custom_prompt);
+                    if (len + 1 < sizeof(g_custom_prompt)) {
+                        g_custom_prompt[len] = OSK_ROWS[g_osk_r][g_osk_c];
+                        g_custom_prompt[len + 1] = '\0';
+                    }
                 }
             } else if (b == UI_X) {
                 size_t len = strlen(g_custom_prompt);
@@ -1757,24 +1833,31 @@ int main(void) {
         } else if (sub == SUB_INPUT_TEST) {
             (void)b;
         } else if (rail == RAIL_AI) {
-            if (b == UI_X) { sub = SUB_AI_OSK; g_custom_prompt[0] = '\0'; }
+            if (b == UI_X) { sub = SUB_AI_OSK; g_custom_prompt[0] = '\0'; g_osk_r = -1; g_osk_sug_idx = 0; }
             else if (g_has_session) {
                 if (b == UI_Y) {
                     g_has_session = 0;
                     g_prev_context[0] = '\0';
                     focus_main = 0;
                     start_prompt_gen();
-                } else if (b == UI_L2) {
-                    g_followup_idx = (g_followup_idx + 2) % 3;
-                } else if (b == UI_R2) {
-                    g_followup_idx = (g_followup_idx + 1) % 3;
+                } else if (b == UI_LEFT || b == UI_L2) {
+                    g_followup_idx = (g_followup_idx + 3) % 4;
+                } else if (b == UI_RIGHT || b == UI_R2) {
+                    g_followup_idx = (g_followup_idx + 1) % 4;
                 } else if (b == UI_UP && g_chat_scroll > 0) {
                     g_chat_scroll--;
                 } else if (b == UI_DOWN && g_chat_scroll < max_chat_scroll(&fb)) {
                     g_chat_scroll++;
                 } else if (b == UI_A || b == UI_START) {
-                    stop_prompt_gen();
-                    run_llm_prompt(&fb, g_followups[g_followup_idx], cursor, in_fds, in_cnt, 1);
+                    if (g_followup_idx == 3) {
+                        sub = SUB_AI_OSK;
+                        g_custom_prompt[0] = '\0';
+                        g_osk_r = -1;
+                        g_osk_sug_idx = 0;
+                    } else {
+                        stop_prompt_gen();
+                        run_llm_prompt(&fb, g_followups[g_followup_idx], cursor, in_fds, in_cnt, 1);
+                    }
                 }
             } else {
                 if (b == UI_Y) start_prompt_gen();
