@@ -57,8 +57,12 @@ done) &
 printf '\033[?25l' > /dev/tty0 2>/dev/null || true
 
 for gov in /sys/devices/system/cpu/cpu*/cpufreq/scaling_governor; do
-  [ -w "$gov" ] && echo performance > "$gov" 2>/dev/null || true
+  [ -w "$gov" ] && echo interactive > "$gov" 2>/dev/null || true
 done
+
+if [ -w /proc/mtk_battery_cmd/current_cmd ]; then
+  echo 1 0 > /proc/mtk_battery_cmd/current_cmd 2>/dev/null || true
+fi
 
 echo 3 > /proc/sys/vm/drop_caches 2>/dev/null || true
 
