@@ -919,7 +919,13 @@ static void scan_models(void) {
     scan_models_in("/mnt/sd/rp2os/models", "MicroSD", 1);
     scan_models_in("/mnt/internal/models", "Internal eMMC", 0);
     scan_models_in("/mnt/sd/rp2os/models", "MicroSD", 0);
-    if (g_selected_model >= g_model_count) g_selected_model = 0;
+    g_selected_model = 0;
+    for (int i = 0; i < g_model_count; i++) {
+        if (strstr(g_models[i].name, "qwen") || strstr(g_models[i].name, "Qwen")) {
+            g_selected_model = i;
+            break;
+        }
+    }
 }
 
 static void shuffle_fallback_prompts(void) {

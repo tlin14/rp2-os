@@ -61,12 +61,12 @@ EOF
 
     (cd /tmp/sim_init && find . | cpio -H newc -o 2>/dev/null | gzip -1 > /work/build/sim/sim-initramfs.cpio.gz)
 
-    # Build virtual microSD image containing rp2os/models/*.gguf
     rm -rf /tmp/sd_stage
     mkdir -p /tmp/sd_stage/rp2os/models
-    cp /work/models/*.gguf /tmp/sd_stage/rp2os/models/ 2>/dev/null || true
+    cp /work/models/*.rp2m /tmp/sd_stage/rp2os/models/ 2>/dev/null || true
+    cp /work/models/SmolLM2-135M-Instruct-Q4_K_M.gguf /tmp/sd_stage/rp2os/models/ 2>/dev/null || true
     rm -f /work/build/sim/sdcard.ext4
-    mke2fs -t ext4 -d /tmp/sd_stage -L RP2SD -m 0 /work/build/sim/sdcard.ext4 160M >/dev/null
+    mke2fs -t ext4 -d /tmp/sd_stage -L RP2SD -m 0 /work/build/sim/sdcard.ext4 1200M >/dev/null
 
     ls -lh /work/build/sim/vmlinuz-virt /work/build/sim/sim-initramfs.cpio.gz /work/build/sim/sdcard.ext4
   '
