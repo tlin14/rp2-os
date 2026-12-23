@@ -48,6 +48,10 @@ docker run --rm --platform=linux/arm/v7 \
     gcc -O2 -static /work/os/src/rp2_wmt_init.c -o /work/build/rp2-wmt-init
     strip /work/build/rp2-wmt-init
 
+    gcc -O3 -mcpu=cortex-a7 -mfpu=neon-vfpv4 -mfloat-abi=hard \
+      /work/engine/rp2_retro.c -ldl -lm -o /work/build/rp2-retro
+    strip /work/build/rp2-retro
+
     echo "--- [3/4] Building initramfs.cpio.gz ---"
     rm -rf /work/build/initramfs_root/*
     mkdir -p /work/build/initramfs_root/bin /work/build/initramfs_root/proc \
@@ -66,6 +70,7 @@ docker run --rm --platform=linux/arm/v7 \
 
     mkdir -p /work/build/staging/bin /work/build/staging/sbin \
              /work/build/staging/usr/bin /work/build/staging/usr/lib \
+             /work/build/staging/usr/lib/libretro \
              /work/build/staging/usr/share/alsa \
              /work/build/staging/lib /work/build/staging/system/bin \
              /work/build/staging/system/etc /work/build/staging/etc/firmware \
@@ -130,6 +135,14 @@ EOF
     cp /work/build/pocket-ui /work/build/staging/usr/bin/pocket-ui
     cp /work/build/rp2-llm /work/build/staging/usr/bin/rp2-llm
     cp /work/build/rp2-wmt-init /work/build/staging/usr/bin/rp2-wmt-init
+    cp /work/build/rp2-retro /work/build/staging/usr/bin/rp2-retro
+    chmod 755 /work/build/staging/usr/bin/rp2-retro
+    if [ -f /work/build/fceumm_libretro.so ]; then
+      cp /work/build/fceumm_libretro.so /work/build/staging/usr/lib/libretro/fceumm_libretro.so
+    fi
+    if [ -f /work/build/gpsp_libretro.so ]; then
+      cp /work/build/gpsp_libretro.so /work/build/staging/usr/lib/libretro/gpsp_libretro.so
+    fi
     cp /work/build/llama-cli /work/build/staging/usr/bin/llama-cli
     if [ -x /work/build/ffmpeg ]; then
       cp /work/build/ffmpeg /work/build/staging/usr/bin/ffmpeg

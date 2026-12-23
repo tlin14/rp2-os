@@ -23,13 +23,22 @@ case "$CMD" in
     [ "$LVL" -lt 0 ] 2>/dev/null && LVL=0
     [ "$LVL" -gt 15 ] 2>/dev/null && LVL=15
     if [ -e /dev/snd/controlC0 ] && [ -x /usr/bin/amixer ]; then
-      amixer -D hw:0 cset name='Audio_Speaker_PGA_gain' "$LVL" >/dev/null 2>&1 || true
-      HP=$((7 - LVL / 2))
-      [ "$HP" -lt 0 ] && HP=0
-      amixer -D hw:0 cset name='Headset_PGAL_GAIN' "$HP" >/dev/null 2>&1 || true
-      amixer -D hw:0 cset name='Headset_PGAR_GAIN' "$HP" >/dev/null 2>&1 || true
-      amixer -D hw:0 cset name='Lineout_PGAL_GAIN' "$HP" >/dev/null 2>&1 || true
-      amixer -D hw:0 cset name='Lineout_PGAR_GAIN' "$HP" >/dev/null 2>&1 || true
+      if [ "$LVL" -eq 0 ]; then
+        amixer -D hw:0 cset name='Speaker_Amp_Switch' 0 >/dev/null 2>&1 || true
+        amixer -D hw:0 cset name='Ext_Speaker_Amp_Switch' 0 >/dev/null 2>&1 || true
+        amixer -D hw:0 cset name='Headset_Speaker_Amp_Switch' 0 >/dev/null 2>&1 || true
+      else
+        amixer -D hw:0 cset name='Speaker_Amp_Switch' 1 >/dev/null 2>&1 || true
+        amixer -D hw:0 cset name='Ext_Speaker_Amp_Switch' 1 >/dev/null 2>&1 || true
+        amixer -D hw:0 cset name='Headset_Speaker_Amp_Switch' 1 >/dev/null 2>&1 || true
+        amixer -D hw:0 cset name='Audio_Speaker_PGA_gain' "$LVL" >/dev/null 2>&1 || true
+        HP=$((7 - LVL / 2))
+        [ "$HP" -lt 0 ] && HP=0
+        amixer -D hw:0 cset name='Headset_PGAL_GAIN' "$HP" >/dev/null 2>&1 || true
+        amixer -D hw:0 cset name='Headset_PGAR_GAIN' "$HP" >/dev/null 2>&1 || true
+        amixer -D hw:0 cset name='Lineout_PGAL_GAIN' "$HP" >/dev/null 2>&1 || true
+        amixer -D hw:0 cset name='Lineout_PGAR_GAIN' "$HP" >/dev/null 2>&1 || true
+      fi
     fi
     ;;
 esac
