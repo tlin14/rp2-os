@@ -435,8 +435,8 @@ static UiButton poll_retroid_gpio(void) {
         if (dir != g_adc_prev_dir[a]) {
             g_adc_prev_dir[a] = dir;
             if (dir != 0) {
-                if (a == 0) pressed = (dir < 0) ? UI_LEFT : UI_RIGHT;
-                else        pressed = (dir < 0) ? UI_DOWN : UI_UP;
+                if (a == 0) pressed = (dir < 0) ? UI_RIGHT : UI_LEFT;
+                else        pressed = (dir < 0) ? UI_DOWN  : UI_UP;
                 g_last_raw_code = (uint16_t)(1000 + a);
                 g_last_btn_name = button_name(pressed);
                 return pressed;
