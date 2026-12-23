@@ -22,10 +22,12 @@
 #include <unistd.h>
 
 #include "agy_logo.h"
+#include "circus_screens.h"
 #include "contra_screens.h"
 #include "emerald_screens.h"
 #include "hd_font.h"
 #include "hd_icons.h"
+#include "kage_screens.h"
 #include "tetris_screens.h"
 #include "yt_logo.h"
 
@@ -3145,30 +3147,37 @@ int main(void) {
             }
         } else if (rail == RAIL_GAMES) {
             draw_ide_chrome(&fb, RAIL_GAMES, "Up/Down: Select Game   A: Play   L1/R1: View", 1, 0);
-            const char *games[3] = { "Tetris", "Contra", "Pokemon Emerald" };
-            const char *gtags[3] = { "NES Puzzle", "NES Action", "GBA RPG" };
-            const char *gdesc[3] = {
+            const char *games[5] = { "Tetris", "Contra", "Legend of Kage", "Circus Charlie", "Pokemon Emerald" };
+            const char *gtags[5] = { "NES Puzzle", "NES Action", "NES Ninja", "NES Arcade", "GBA RPG" };
+            const char *gdesc[5] = {
                 "Tengen's classic NES Tetris with 1-player, 2-player, and co-op modes. A/B: Rotate, R2/L2: Speed, HOME: Save/Load Menu.",
                 "Konami's 1988 run-and-gun classic on NES. B: Shoot, Y: Turbo, A: Jump, R2/L2: Speed Up/Down, HOME: Menu.",
+                "Taito's 1986 ninja action classic on NES. B: Sword, A: Shuriken, Up: Leap, R2/L2: Speed, HOME: Save/Load Menu.",
+                "Konami's 1986 circus arcade classic on NES. Jump flaming rings, walk tightropes, and bounce on balls. HOME: Menu.",
                 "Hoenn Pokemon RPG on Game Boy Advance with auto battery saves. R2/L2: Speed Up/Down (1x-8x), HOME: Save/Load Menu."
             };
-            const char *gbtn[3] = { "A: Play Tetris", "A: Play Contra", "A: Play Emerald" };
-            const int game_count = 3;
+            const char *gbtn[5] = { "A: Play Tetris", "A: Play Contra", "A: Play Kage", "A: Play Circus", "A: Play Emerald" };
+            const uint8_t *gshot1[5] = { TETRIS_SHOT_1_RGBA, CONTRA_SHOT_1_RGBA, KAGE_SHOT_1_RGBA, CIRCUS_SHOT_1_RGBA, EMERALD_SHOT_1_RGBA };
+            const uint8_t *gshot2[5] = { TETRIS_SHOT_2_RGBA, CONTRA_SHOT_2_RGBA, KAGE_SHOT_2_RGBA, CIRCUS_SHOT_2_RGBA, EMERALD_SHOT_2_RGBA };
+            const int game_count = 5;
             if (cursor < 0 || cursor >= game_count) cursor = 0;
             int lx = 58, lw = 218, ly = 50, lh = 398;
             fb_fill_rrect(&fb, lx, ly, lw, lh, 10, th->panel);
             fb_draw_rrect(&fb, lx, ly, lw, lh, 10, th->border);
-            for (int i = 0; i < game_count; i++) {
+            int vis = 6;
+            int start = (cursor >= vis) ? (cursor - vis + 1) : 0;
+            for (int i = 0; i < vis && (start + i) < game_count; i++) {
+                int idx = start + i;
                 int ry = ly + 10 + i * 54;
-                int sel = (i == cursor);
+                int sel = (idx == cursor);
                 fb_fill_rrect(&fb, lx + 8, ry, lw - 16, 46, 8, sel ? th->card_hi : th->card);
                 fb_draw_rrect(&fb, lx + 8, ry, lw - 16, 46, 8, sel ? th->accent : th->border);
                 fb_fill_rrect(&fb, lx + 15, ry + 8, 30, 30, 7, sel ? th->accent : th->panel);
                 fb_blit_alpha(&fb, lx + 19, ry + 12, HD_ICON_SZ, HD_ICON_SZ, ICON_GAMEPAD, sel ? th->bg : th->text);
-                fb_draw_hd_text(&fb, &FONT_SM, lx + 54, ry + 9, lw - 70, games[i], sel ? th->text : th->dim);
-                fb_draw_hd_text(&fb, &FONT_XS, lx + 54, ry + 27, lw - 70, gtags[i], sel ? th->accent2 : th->dim);
+                fb_draw_hd_text(&fb, &FONT_SM, lx + 54, ry + 9, lw - 70, games[idx], sel ? th->text : th->dim);
+                fb_draw_hd_text(&fb, &FONT_XS, lx + 54, ry + 27, lw - 70, gtags[idx], sel ? th->accent2 : th->dim);
             }
-            fb_draw_hd_text(&fb, &FONT_XS, lx + 14, ly + lh - 26, lw - 28, "NES + GBA Native Cores", th->dim);
+            fb_draw_hd_text(&fb, &FONT_XS, lx + 14, ly + lh - 26, lw - 28, "4 Built-in NES + GBA", th->dim);
 
             int rx = lx + lw + 12, rw = fb.width - rx - 12;
             fb_fill_rrect(&fb, rx, ly, rw, lh, 10, th->card);
@@ -3178,23 +3187,14 @@ int main(void) {
             int sx1 = rx + 20;
             int sx2 = sx1 + CONTRA_SHOT_W + 8;
             int sy = ly + 18;
-            if (cursor == 0) {
-                fb_blit_rgba(&fb, sx1, sy, TETRIS_SHOT_W, TETRIS_SHOT_H, TETRIS_SHOT_1_RGBA);
-                fb_blit_rgba(&fb, sx2, sy, TETRIS_SHOT_W, TETRIS_SHOT_H, TETRIS_SHOT_2_RGBA);
-            } else if (cursor == 1) {
-                fb_blit_rgba(&fb, sx1, sy, CONTRA_SHOT_W, CONTRA_SHOT_H, CONTRA_SHOT_1_RGBA);
-                fb_blit_rgba(&fb, sx2, sy, CONTRA_SHOT_W, CONTRA_SHOT_H, CONTRA_SHOT_2_RGBA);
-            } else {
-                fb_blit_rgba(&fb, sx1, sy, EMERALD_SHOT_W, EMERALD_SHOT_H, EMERALD_SHOT_1_RGBA);
-                fb_blit_rgba(&fb, sx2, sy, EMERALD_SHOT_W, EMERALD_SHOT_H, EMERALD_SHOT_2_RGBA);
-            }
+            fb_blit_rgba(&fb, sx1, sy, CONTRA_SHOT_W, CONTRA_SHOT_H, gshot1[cursor]);
+            fb_blit_rgba(&fb, sx2, sy, CONTRA_SHOT_W, CONTRA_SHOT_H, gshot2[cursor]);
             fb_draw_rrect(&fb, sx1 - 1, sy - 1, CONTRA_SHOT_W + 2, CONTRA_SHOT_H + 2, 3, th->border);
             fb_draw_rrect(&fb, sx2 - 1, sy - 1, CONTRA_SHOT_W + 2, CONTRA_SHOT_H + 2, 3, th->border);
             fb_draw_hd_text(&fb, &FONT_LG, rx + 18, ly + 158, rw - 36, games[cursor], th->text);
             char hs[64];
-            if (cursor == 0) snprintf(hs, sizeof(hs), "%s   |   60 FPS Native", gtags[0]);
-            else if (cursor == 1) snprintf(hs, sizeof(hs), "%s   |   60 FPS Native", gtags[1]);
-            else snprintf(hs, sizeof(hs), "%s   |   R2/L2 Fast-Forward", gtags[2]);
+            if (cursor < 4) snprintf(hs, sizeof(hs), "%s   |   Built-in 60 FPS", gtags[cursor]);
+            else snprintf(hs, sizeof(hs), "%s   |   R2/L2 Fast-Forward", gtags[cursor]);
             fb_draw_hd_text(&fb, &FONT_XS, rx + 18, ly + 186, rw - 36, hs, th->accent2);
             fb_draw_hd_wrapped(&fb, &FONT_SM, rx + 18, ly + 212, rw - 36, ly + 338, gdesc[cursor], th->dim, 0);
             fb_fill_rrect(&fb, rx + 18, ly + lh - 48, 164, 32, 8, th->accent);
@@ -3576,14 +3576,18 @@ int main(void) {
                 }
             }
         } else if (rail == RAIL_GAMES) {
-            if (b == UI_LEFT || b == UI_UP) cursor = (cursor + 2) % 3;
-            else if (b == UI_RIGHT || b == UI_DOWN) cursor = (cursor + 1) % 3;
+            if (b == UI_LEFT || b == UI_UP) cursor = (cursor + 4) % 5;
+            else if (b == UI_RIGHT || b == UI_DOWN) cursor = (cursor + 1) % 5;
             else if (b == UI_A || b == UI_START) {
                 if (cursor == 0) {
-                    launch_retro_game("/usr/lib/libretro/fceumm_libretro.so", "/mnt/internal/roms/nes/Tetris.nes", in_fds, in_cnt);
+                    launch_retro_game("/usr/lib/libretro/fceumm_libretro.so", "/usr/share/roms/nes/Tetris.nes", in_fds, in_cnt);
                 } else if (cursor == 1) {
-                    launch_retro_game("/usr/lib/libretro/fceumm_libretro.so", "/mnt/internal/roms/nes/Contra.nes", in_fds, in_cnt);
+                    launch_retro_game("/usr/lib/libretro/fceumm_libretro.so", "/usr/share/roms/nes/Contra.nes", in_fds, in_cnt);
                 } else if (cursor == 2) {
+                    launch_retro_game("/usr/lib/libretro/fceumm_libretro.so", "/usr/share/roms/nes/LegendOfKage.nes", in_fds, in_cnt);
+                } else if (cursor == 3) {
+                    launch_retro_game("/usr/lib/libretro/fceumm_libretro.so", "/usr/share/roms/nes/CircusCharlie.nes", in_fds, in_cnt);
+                } else if (cursor == 4) {
                     launch_retro_game("/usr/lib/libretro/gpsp_libretro.so", "/mnt/internal/roms/gba/PokemonEmerald.gba", in_fds, in_cnt);
                 }
             }

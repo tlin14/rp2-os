@@ -9,6 +9,7 @@ All notable changes to PocketOS for the Retroid Pocket 2 (2020) are documented i
 - **Bluetooth System UI:** Added **System -> Bluetooth** in [ui/pocket_ui.c](ui/pocket_ui.c) to scan (`Y`), connect (`A`), and disconnect (`X`) nearby controllers and audio devices.
 - **Bluetooth controllers and audio:** Added Classic HID Host forwarding through `/dev/uhid` (with gamepad mapping in [engine/rp2_retro.c](engine/rp2_retro.c)) and A2DP Source + SBC stereo audio routing via `/tmp/rp2_bt_audio` for games and YouTube.
 - **Native Web Browser app:** Added a lightweight HTTPS reader and search client in **Apps** with clickable links, history stack, on-screen keyboard search/URL entry, and quick bookmarks (CNN Lite, Hacker News, NPR Text, Wikipedia).
+- **Built-in NES games:** Bundled four classic NES ROMs (Tetris, Contra, The Legend of Kage, Circus Charlie) directly into `rootfs.ext4` at `/usr/share/roms/nes/` with real captured preview screenshots.
 - **Documentation:** Updated [README.md](README.md) with an open-source overview, controls reference, and build/deploy guide.
 
 ### Changed

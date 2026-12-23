@@ -22,7 +22,7 @@ PocketOS is a standalone ARMv7 Linux operating system for the **Retroid Pocket 2
 - Bundled ARMv7 cores: **FCEUmm** (`fceumm_libretro.so`, NES) and **gpSP** (`gpsp_libretro.so`, GBA with ARM dynarec and built-in HLE BIOS).
 - Frame-skip fast-forward (`R2` steps `1x -> 2x -> 4x -> 8x`, `L2` steps down).
 - Automatic battery RAM persistence (`/mnt/internal/roms/saves/`) and a universal `HOME` pause menu (Resume, Save State, Load State, Exit Game).
-- Real ROM-captured preview screenshots in the **Games** browser (Tetris, Contra, Pokemon Emerald).
+- Real ROM-captured preview screenshots in the **Games** browser with four built-in NES classics (Tetris, Contra, The Legend of Kage, Circus Charlie) bundled in `/usr/share/roms/nes/` plus Pokemon Emerald (GBA).
 
 ### 3. Native Apps
 - **Web Browser:** Lightweight HTTPS reader and search client using `curl` with clickable links, history stack, and quick bookmarks (CNN Lite, Hacker News, NPR Text, Wikipedia).
