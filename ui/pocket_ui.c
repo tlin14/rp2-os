@@ -617,7 +617,22 @@ static int open_input_devices(int fds[MAX_EVENTS]) {
     return count;
 }
 
+static int g_power_held = 0;
+static double g_power_down_ts = 0.0;
+
+static double mono_now(void) {
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return (double)ts.tv_sec + (double)ts.tv_nsec * 1e-9;
+}
+
 static UiButton poll_button(int fds[MAX_EVENTS], int count) {
+    if (g_power_held && (mono_now() - g_power_down_ts) >= 8.0) {
+        sync();
+        reboot(RB_POWER_OFF);
+        g_power_held = 0;
+    }
+
     fd_set rfds;
     FD_ZERO(&rfds);
     int maxfd = -1;
@@ -634,6 +649,23 @@ static UiButton poll_button(int fds[MAX_EVENTS], int count) {
         if (!FD_ISSET(fds[i], &rfds)) continue;
         struct input_event ev;
         while (read(fds[i], &ev, sizeof(ev)) == (ssize_t)sizeof(ev)) {
+            if (ev.type == EV_KEY && ev.code == KEY_POWER) {
+                g_last_raw_code = ev.code;
+                if (ev.value == 1) {
+                    g_power_held = 1;
+                    g_power_down_ts = mono_now();
+                } else if (ev.value == 0 && g_power_held) {
+                    double held = mono_now() - g_power_down_ts;
+                    g_power_held = 0;
+                    if (held >= 8.0) {
+                        sync();
+                        reboot(RB_POWER_OFF);
+                    }
+                    g_last_btn_name = button_name(UI_POWER);
+                    return UI_POWER;
+                }
+                continue;
+            }
             if (ev.type == EV_KEY && ev.value == 1) {
                 g_last_raw_code = ev.code;
                 UiButton mapped = UI_NONE;
@@ -676,7 +708,6 @@ static UiButton poll_button(int fds[MAX_EVENTS], int count) {
                     case KEY_MINUS:
                     case KEY_BACK:
                     case KEY_VOLUMEDOWN: mapped = UI_VOL_DOWN; break;
-                    case KEY_POWER:      mapped = UI_POWER; break;
                     default: break;
                 }
                 if (mapped != UI_NONE) {
@@ -697,6 +728,48 @@ static void write_sysfs(const char *path, const char *val) {
     }
 }
 
+static void read_sysfs_str(const char *path, char *buf, size_t sz) {
+    buf[0] = '\0';
+    int fd = open(path, O_RDONLY);
+    if (fd >= 0) {
+        ssize_t n = read(fd, buf, sz - 1);
+        if (n > 0) buf[n] = '\0';
+        close(fd);
+    }
+}
+
+typedef struct {
+    char path[128];
+    char saved[16];
+} SavedLed;
+
+static SavedLed g_saved_leds[8];
+static int g_saved_led_count = 0;
+
+static void set_indicator_leds(int wake) {
+    if (!wake) {
+        g_saved_led_count = 0;
+        DIR *d = opendir("/sys/class/leds");
+        if (!d) return;
+        struct dirent *ent;
+        while ((ent = readdir(d)) != NULL && g_saved_led_count < 8) {
+            if (ent->d_name[0] == '.' || strcmp(ent->d_name, "lcd-backlight") == 0) continue;
+            SavedLed *sl = &g_saved_leds[g_saved_led_count];
+            snprintf(sl->path, sizeof(sl->path), "/sys/class/leds/%s/brightness", ent->d_name);
+            read_sysfs_str(sl->path, sl->saved, sizeof(sl->saved));
+            write_sysfs(sl->path, "0");
+            g_saved_led_count++;
+        }
+        closedir(d);
+    } else {
+        for (int i = 0; i < g_saved_led_count; i++) {
+            if (g_saved_leds[i].saved[0] != '\0') {
+                write_sysfs(g_saved_leds[i].path, g_saved_leds[i].saved);
+            }
+        }
+    }
+}
+
 static void set_cpu_governor(const char *gov) {
     for (int i = 0; i < 4; i++) {
         char path[80];
@@ -707,16 +780,18 @@ static void set_cpu_governor(const char *gov) {
 
 static void enter_sleep_mode(Framebuffer *fb, int in_fds[MAX_EVENTS], int in_cnt) {
     write_sysfs("/sys/class/leds/lcd-backlight/brightness", "0");
+    set_indicator_leds(0);
     if (fb->fd >= 0) ioctl(fb->fd, FBIOBLANK, FB_BLANK_POWERDOWN);
     set_cpu_governor("powersave");
     while (1) {
         UiButton b = poll_button(in_fds, in_cnt);
         if (b == UI_POWER) break;
-        usleep(100000);
+        usleep(50000);
     }
     set_cpu_governor("performance");
     if (fb->fd >= 0) ioctl(fb->fd, FBIOBLANK, FB_BLANK_UNBLANK);
     write_sysfs("/sys/class/leds/lcd-backlight/brightness", "180");
+    set_indicator_leds(1);
 }
 
 static void scan_models_in(const char *dir_path, const char *loc_tag, int want_rp2m) {
