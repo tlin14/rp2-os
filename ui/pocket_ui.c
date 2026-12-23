@@ -136,7 +136,7 @@ typedef enum {
 typedef enum {
     RAIL_AI = 0,
     RAIL_MODELS,
-    RAIL_FILES,
+    RAIL_GAMES,
     RAIL_APPS,
     RAIL_SYS,
     RAIL_COUNT
@@ -148,7 +148,9 @@ typedef enum {
     SUB_GOL,
     SUB_INPUT_TEST,
     SUB_WIFI,
-    SUB_YOUTUBE
+    SUB_YOUTUBE,
+    SUB_FILES,
+    SUB_TETRIS
 } SubView;
 
 typedef enum {
@@ -194,7 +196,7 @@ static const char *YT_PRESETS[8] = {
 static int g_yt_preset_idx = 0;
 static int g_audio_vol = 10;
 
-static const char *RAIL_TITLES[RAIL_COUNT] = { "Home", "Models", "Files", "Apps", "System" };
+static const char *RAIL_TITLES[RAIL_COUNT] = { "Home", "Models", "Games", "Apps", "System" };
 
 static const char *FALLBACK_PROMPTS[] = {
     "Explain how an ARM CPU executes instructions.",
@@ -2348,6 +2350,139 @@ static void run_llm_prompt(Framebuffer *fb, const char *prompt, int cursor, int 
     g_chat_scroll = max_chat_scroll(fb);
 }
 
+#define TET_W 10
+#define TET_H 20
+static uint8_t g_tet_board[TET_H][TET_W];
+static int g_tet_type = 0;
+static int g_tet_rot = 0;
+static int g_tet_x = 3;
+static int g_tet_y = 0;
+static int g_tet_next = 1;
+static int g_tet_score = 0;
+static int g_tet_high = 0;
+static int g_tet_lines = 0;
+static int g_tet_level = 1;
+static int g_tet_paused = 0;
+static int g_tet_over = 0;
+static double g_tet_last_drop = 0.0;
+
+static const uint16_t TET_SHAPES[7][4] = {
+    { 0x0F00, 0x2222, 0x00F0, 0x4444 },
+    { 0x6600, 0x6600, 0x6600, 0x6600 },
+    { 0x4E00, 0x4640, 0x0E40, 0x4C40 },
+    { 0x6C00, 0x4620, 0x06C0, 0x8C40 },
+    { 0xC600, 0x2640, 0x0C60, 0x4C80 },
+    { 0x8E00, 0x6440, 0x0E20, 0x44C0 },
+    { 0x2E00, 0x4460, 0x0E80, 0xC440 }
+};
+
+static const uint8_t TET_COLORS[8][3] = {
+    {  22,  26,  36 },
+    {  56, 211, 245 },
+    { 250, 204,  54 },
+    { 176, 114, 255 },
+    {  58, 214, 140 },
+    { 244,  92, 108 },
+    {  76, 154, 255 },
+    { 251, 146,  60 }
+};
+
+static int tet_cell_at(int type, int rot, int r, int c) {
+    return (TET_SHAPES[type][rot & 3] >> (15 - (r * 4 + c))) & 1;
+}
+
+static int tet_fits(int type, int rot, int px, int py) {
+    for (int r = 0; r < 4; r++) {
+        for (int c = 0; c < 4; c++) {
+            if (!tet_cell_at(type, rot, r, c)) continue;
+            int bx = px + c, by = py + r;
+            if (bx < 0 || bx >= TET_W || by >= TET_H) return 0;
+            if (by >= 0 && g_tet_board[by][bx]) return 0;
+        }
+    }
+    return 1;
+}
+
+static void tet_spawn(void) {
+    g_tet_type = g_tet_next;
+    g_tet_next = rand() % 7;
+    g_tet_rot = 0;
+    g_tet_x = 3;
+    g_tet_y = 0;
+    if (!tet_fits(g_tet_type, g_tet_rot, g_tet_x, g_tet_y)) {
+        g_tet_over = 1;
+    }
+}
+
+static void tet_reset(void) {
+    memset(g_tet_board, 0, sizeof(g_tet_board));
+    g_tet_score = 0;
+    g_tet_lines = 0;
+    g_tet_level = 1;
+    g_tet_paused = 0;
+    g_tet_over = 0;
+    g_tet_next = rand() % 7;
+    tet_spawn();
+    g_tet_last_drop = mono_now();
+}
+
+static void tet_lock_and_clear(void) {
+    for (int r = 0; r < 4; r++) {
+        for (int c = 0; c < 4; c++) {
+            if (!tet_cell_at(g_tet_type, g_tet_rot, r, c)) continue;
+            int bx = g_tet_x + c, by = g_tet_y + r;
+            if (by >= 0 && by < TET_H && bx >= 0 && bx < TET_W) {
+                g_tet_board[by][bx] = (uint8_t)(g_tet_type + 1);
+            }
+        }
+    }
+    int cleared = 0;
+    for (int y = TET_H - 1; y >= 0; y--) {
+        int full = 1;
+        for (int x = 0; x < TET_W; x++) {
+            if (!g_tet_board[y][x]) { full = 0; break; }
+        }
+        if (full) {
+            cleared++;
+            for (int yy = y; yy > 0; yy--) {
+                memcpy(g_tet_board[yy], g_tet_board[yy - 1], TET_W);
+            }
+            memset(g_tet_board[0], 0, TET_W);
+            y++;
+        }
+    }
+    if (cleared > 0) {
+        static const int PTS[5] = { 0, 100, 300, 500, 800 };
+        g_tet_score += PTS[cleared] * g_tet_level;
+        if (g_tet_score > g_tet_high) g_tet_high = g_tet_score;
+        g_tet_lines += cleared;
+        g_tet_level = 1 + g_tet_lines / 10;
+    }
+    tet_spawn();
+}
+
+static void tet_rotate(int dir) {
+    int nr = (g_tet_rot + (dir > 0 ? 1 : 3)) & 3;
+    static const int KICKS[5] = { 0, -1, 1, -2, 2 };
+    for (int i = 0; i < 5; i++) {
+        if (tet_fits(g_tet_type, nr, g_tet_x + KICKS[i], g_tet_y)) {
+            g_tet_x += KICKS[i];
+            g_tet_rot = nr;
+            return;
+        }
+    }
+}
+
+static void tet_step_down(void) {
+    if (g_tet_paused || g_tet_over) return;
+    if (tet_fits(g_tet_type, g_tet_rot, g_tet_x, g_tet_y + 1)) {
+        g_tet_y++;
+    } else {
+        tet_lock_and_clear();
+    }
+    g_tet_last_drop = mono_now();
+}
+
 static void play_boot_splash(Framebuffer *fb) {
     const Theme *th = &THEMES[g_theme_idx];
     const int bar_w = 180;
@@ -2395,6 +2530,12 @@ int main(void) {
         if (g_pgen_fd >= 0) {
             poll_prompt_gen();
             g_think_frame++;
+        }
+
+        if (sub == SUB_TETRIS && !g_tet_paused && !g_tet_over) {
+            double interval = 0.65 - (double)(g_tet_level - 1) * 0.055;
+            if (interval < 0.10) interval = 0.10;
+            if (mono_now() - g_tet_last_drop >= interval) tet_step_down();
         }
 
         if (sub == SUB_AI_OSK) {
@@ -2553,6 +2694,111 @@ int main(void) {
                 fb_draw_hd_text(&fb, &FONT_MD, rx + 18, 130, rw - 36, "YouTube Browser", th->accent);
                 fb_draw_hd_wrapped(&fb, &FONT_SM, rx + 18, 166, rw - 36, 360, "Connect to Wi-Fi in System -> Wi-Fi (or use QEMU Ethernet), then press Y to load videos or X to search.", th->dim, 0);
             }
+        } else if (sub == SUB_FILES) {
+            draw_ide_chrome(&fb, RAIL_SYS,
+                            "Up/Down: Select File   Y: Refresh   B: Back", 0, 1);
+            for (int i = 0; i < g_file_count && i < 8; i++) {
+                int y = 78 + i * 42;
+                if (i == g_file_cursor) {
+                    fb_fill_rrect(&fb, 56, y, 142, 34, 8, th->card_hi);
+                    fb_fill_rrect(&fb, 56, y + 6, 3, 22, 1, th->accent);
+                    fb_draw_rrect(&fb, 56, y, 142, 34, 8, th->border);
+                }
+                fb_draw_hd_text(&fb, &FONT_SM, 66, y + 10, 126, g_files[i].name, (i == g_file_cursor) ? th->text : th->dim);
+            }
+            int mx = 218, mw = fb.width - 230;
+            fb_fill_rrect(&fb, mx, 80, mw, 362, 12, th->card);
+            fb_draw_rrect(&fb, mx, 80, mw, 362, 12, th->border);
+            fb_draw_hd_wrapped(&fb, &FONT_SM, mx + 14, 92, mw - 28, 432, g_file_preview, th->text, 0);
+        } else if (sub == SUB_TETRIS) {
+            draw_ide_chrome(&fb, RAIL_GAMES, "L/R: Move   A/X: Rotate   Y: Drop   START: Pause   B: Back", 1, 0);
+            int cell = 19;
+            int bw = TET_W * cell;
+            int bh = TET_H * cell;
+            int bx = 136;
+            int by = 56;
+            fb_fill_rrect(&fb, bx - 6, by - 6, bw + 12, bh + 12, 10, th->card);
+            fb_draw_rrect(&fb, bx - 6, by - 6, bw + 12, bh + 12, 10, th->accent);
+            fb_fill_rect_rgb(&fb, bx, by, bw, bh, th->bg);
+
+            for (int y = 0; y < TET_H; y++) {
+                for (int x = 0; x < TET_W; x++) {
+                    int px = bx + x * cell;
+                    int py = by + y * cell;
+                    if (g_tet_board[y][x]) {
+                        fb_fill_rrect(&fb, px + 1, py + 1, cell - 2, cell - 2, 3, TET_COLORS[g_tet_board[y][x]]);
+                    } else {
+                        fb_fill_rect_rgb(&fb, px + cell / 2, py + cell / 2, 1, 1, th->border);
+                    }
+                }
+            }
+
+            if (!g_tet_over) {
+                int gy = g_tet_y;
+                while (tet_fits(g_tet_type, g_tet_rot, g_tet_x, gy + 1)) gy++;
+                for (int r = 0; r < 4; r++) {
+                    for (int c = 0; c < 4; c++) {
+                        if (!tet_cell_at(g_tet_type, g_tet_rot, r, c)) continue;
+                        int gx = g_tet_x + c;
+                        int gyy = gy + r;
+                        if (gyy >= 0 && gyy < TET_H) {
+                            fb_draw_rrect(&fb, bx + gx * cell + 2, by + gyy * cell + 2, cell - 4, cell - 4, 3, th->border);
+                        }
+                    }
+                }
+                for (int r = 0; r < 4; r++) {
+                    for (int c = 0; c < 4; c++) {
+                        if (!tet_cell_at(g_tet_type, g_tet_rot, r, c)) continue;
+                        int px = g_tet_x + c;
+                        int py = g_tet_y + r;
+                        if (py >= 0 && py < TET_H) {
+                            fb_fill_rrect(&fb, bx + px * cell + 1, by + py * cell + 1, cell - 2, cell - 2, 3, TET_COLORS[g_tet_type + 1]);
+                        }
+                    }
+                }
+            }
+
+            int sx = bx + bw + 26;
+            int sw = fb.width - sx - 24;
+            fb_fill_rrect(&fb, sx, by - 6, sw, 114, 10, th->card);
+            fb_draw_rrect(&fb, sx, by - 6, sw, 114, 10, th->border);
+            fb_draw_hd_text(&fb, &FONT_XS, sx + 14, by + 6, sw - 28, "NEXT PIECE", th->dim);
+            int nc = 16;
+            int nx = sx + (sw - 4 * nc) / 2;
+            int ny = by + 32;
+            for (int r = 0; r < 4; r++) {
+                for (int c = 0; c < 4; c++) {
+                    if (tet_cell_at(g_tet_next, 0, r, c)) {
+                        fb_fill_rrect(&fb, nx + c * nc + 1, ny + r * nc + 1, nc - 2, nc - 2, 3, TET_COLORS[g_tet_next + 1]);
+                    }
+                }
+            }
+
+            fb_fill_rrect(&fb, sx, by + 120, sw, 166, 10, th->card);
+            fb_draw_rrect(&fb, sx, by + 120, sw, 166, 10, th->border);
+            char sb[48];
+            fb_draw_hd_text(&fb, &FONT_XS, sx + 14, by + 132, sw - 28, "SCORE", th->dim);
+            snprintf(sb, sizeof(sb), "%d", g_tet_score);
+            fb_draw_hd_text(&fb, &FONT_LG, sx + 14, by + 148, sw - 28, sb, th->accent);
+            snprintf(sb, sizeof(sb), "High:   %d", g_tet_high);
+            fb_draw_hd_text(&fb, &FONT_SM, sx + 14, by + 186, sw - 28, sb, th->ok);
+            snprintf(sb, sizeof(sb), "Lines:  %d", g_tet_lines);
+            fb_draw_hd_text(&fb, &FONT_SM, sx + 14, by + 214, sw - 28, sb, th->text);
+            snprintf(sb, sizeof(sb), "Level:  %d", g_tet_level);
+            fb_draw_hd_text(&fb, &FONT_SM, sx + 14, by + 242, sw - 28, sb, th->accent2);
+
+            fb_fill_rrect(&fb, sx, by + 298, sw, 88, 10, th->panel);
+            fb_draw_rrect(&fb, sx, by + 298, sw, 88, 10, th->border);
+            fb_draw_hd_text(&fb, &FONT_XS, sx + 14, by + 310, sw - 28, "A / Up: Rotate CW", th->dim);
+            fb_draw_hd_text(&fb, &FONT_XS, sx + 14, by + 330, sw - 28, "X / L1: Rotate CCW", th->dim);
+            fb_draw_hd_text(&fb, &FONT_XS, sx + 14, by + 350, sw - 28, "Y: Hard Drop  |  B: Exit", th->dim);
+
+            if (g_tet_paused || g_tet_over) {
+                fb_fill_rrect(&fb, bx + 14, by + bh / 2 - 42, bw - 28, 84, 10, th->card);
+                fb_draw_rrect(&fb, bx + 14, by + bh / 2 - 42, bw - 28, 84, 10, g_tet_over ? th->warn : th->accent);
+                fb_draw_hd_text(&fb, &FONT_MD, bx + 34, by + bh / 2 - 26, bw - 48, g_tet_over ? "GAME OVER" : "PAUSED", g_tet_over ? th->warn : th->text);
+                fb_draw_hd_text(&fb, &FONT_XS, bx + 28, by + bh / 2 + 8, bw - 40, g_tet_over ? "START: Play Again" : "START: Resume", th->accent2);
+            }
         } else if (rail == RAIL_AI) {
             draw_ide_chrome(&fb, RAIL_AI,
                             g_has_session
@@ -2605,22 +2851,45 @@ int main(void) {
                 fb_fill_rrect(&fb, mx + 18, 342, 210, 38, 10, th->accent);
                 fb_draw_hd_text(&fb, &FONT_MD, mx + 36, 352, 180, "A: Use This Model", th->bg);
             }
-        } else if (rail == RAIL_FILES) {
-            draw_ide_chrome(&fb, RAIL_FILES,
-                            "Up/Down: Select File   Y: Refresh   L1/R1: View", 0, 1);
-            for (int i = 0; i < g_file_count && i < 8; i++) {
-                int y = 78 + i * 42;
-                if (i == g_file_cursor) {
-                    fb_fill_rrect(&fb, 56, y, 142, 34, 8, th->card_hi);
-                    fb_fill_rrect(&fb, 56, y + 6, 3, 22, 1, th->accent);
-                    fb_draw_rrect(&fb, 56, y, 142, 34, 8, th->border);
-                }
-                fb_draw_hd_text(&fb, &FONT_SM, 66, y + 10, 126, g_files[i].name, (i == g_file_cursor) ? th->text : th->dim);
-            }
-            int mx = 218, mw = fb.width - 230;
-            fb_fill_rrect(&fb, mx, 80, mw, 362, 12, th->card);
-            fb_draw_rrect(&fb, mx, 80, mw, 362, 12, th->border);
-            fb_draw_hd_wrapped(&fb, &FONT_SM, mx + 14, 92, mw - 28, 432, g_file_preview, th->text, 0);
+        } else if (rail == RAIL_GAMES) {
+            draw_ide_chrome(&fb, RAIL_GAMES, "Up/Down: Select Game   A: Play   L1/R1: View", 1, 0);
+            const char *games[1] = { "Tetris" };
+            const char *gtags[1] = { "Native Puzzle" };
+            const char *gdesc[1] = {
+                "Classic 10x20 falling-block puzzle running natively on /dev/fb0 with ghost piece, hard drop, and level progression. Emulators and ROMs will appear here next."
+            };
+            int lx = 58, lw = 218, ly = 50, lh = 398;
+            fb_fill_rrect(&fb, lx, ly, lw, lh, 10, th->panel);
+            fb_draw_rrect(&fb, lx, ly, lw, lh, 10, th->border);
+            int ry = ly + 10;
+            fb_fill_rrect(&fb, lx + 8, ry, lw - 16, 46, 8, th->card_hi);
+            fb_draw_rrect(&fb, lx + 8, ry, lw - 16, 46, 8, th->accent);
+            fb_fill_rrect(&fb, lx + 15, ry + 8, 30, 30, 7, th->accent);
+            fb_blit_alpha(&fb, lx + 19, ry + 12, HD_ICON_SZ, HD_ICON_SZ, ICON_GAMEPAD, th->bg);
+            fb_draw_hd_text(&fb, &FONT_SM, lx + 54, ry + 9, lw - 70, games[0], th->text);
+            fb_draw_hd_text(&fb, &FONT_XS, lx + 54, ry + 27, lw - 70, gtags[0], th->accent2);
+            fb_draw_hd_text(&fb, &FONT_XS, lx + 14, ly + lh - 26, lw - 28, "Ready for ROMs & Emulators", th->dim);
+
+            int rx = lx + lw + 12, rw = fb.width - rx - 12;
+            fb_fill_rrect(&fb, rx, ly, rw, lh, 10, th->card);
+            fb_draw_rrect(&fb, rx, ly, rw, lh, 10, th->border);
+            fb_fill_rrect(&fb, rx + 16, ly + 16, rw - 32, 118, 10, th->bg);
+            fb_draw_rrect(&fb, rx + 16, ly + 16, rw - 32, 118, 10, th->border);
+            int cx = rx + rw / 2;
+            fb_fill_rrect(&fb, cx - 44, ly + 52, 20, 20, 4, TET_COLORS[1]);
+            fb_fill_rrect(&fb, cx - 22, ly + 52, 20, 20, 4, TET_COLORS[3]);
+            fb_fill_rrect(&fb, cx,      ly + 52, 20, 20, 4, TET_COLORS[3]);
+            fb_fill_rrect(&fb, cx + 22, ly + 52, 20, 20, 4, TET_COLORS[3]);
+            fb_fill_rrect(&fb, cx,      ly + 74, 20, 20, 4, TET_COLORS[2]);
+            fb_fill_rrect(&fb, cx + 22, ly + 74, 20, 20, 4, TET_COLORS[4]);
+            fb_fill_rrect(&fb, cx - 22, ly + 74, 20, 20, 4, TET_COLORS[5]);
+            fb_draw_hd_text(&fb, &FONT_LG, rx + 18, ly + 152, rw - 36, games[0], th->text);
+            char hs[48];
+            snprintf(hs, sizeof(hs), "%s   |   High Score: %d", gtags[0], g_tet_high);
+            fb_draw_hd_text(&fb, &FONT_XS, rx + 18, ly + 180, rw - 36, hs, th->accent2);
+            fb_draw_hd_wrapped(&fb, &FONT_SM, rx + 18, ly + 206, rw - 36, ly + 332, gdesc[0], th->dim, 0);
+            fb_fill_rrect(&fb, rx + 18, ly + lh - 48, 152, 32, 8, th->accent);
+            fb_draw_hd_text(&fb, &FONT_SM, rx + 36, ly + lh - 40, 128, "A: Play Tetris", th->bg);
         } else if (rail == RAIL_APPS) {
             draw_ide_chrome(&fb, RAIL_APPS, "Up/Down: Select App   A: Open App   L1/R1: View", 1, 0);
             const char *apps[3] = { "Game of Life", "Input Tester", "YouTube" };
@@ -2670,18 +2939,18 @@ int main(void) {
             fb_draw_hd_text(&fb, &FONT_SM, rx + 36, ly + lh - 40, 128, "A: Open App", th->bg);
         } else if (rail == RAIL_SYS) {
             draw_ide_chrome(&fb, RAIL_SYS, "Left/Right: Select Tile   A: Execute   L1/R1: View", 1, 0);
-            const char *sys_items[4] = { "Wi-Fi", "Theme", "Reboot", "Power Off" };
-            for (int i = 0; i < 4; i++) {
-                int tx = 62 + i * 142;
+            const char *sys_items[5] = { "Wi-Fi", "Files", "Theme", "Reboot", "Power Off" };
+            for (int i = 0; i < 5; i++) {
+                int tx = 58 + i * 114;
                 int ty = 80;
-                int tw = 132, thh = 104;
+                int tw = 106, thh = 104;
                 int sel = (i == sys_cursor);
                 fb_fill_rrect(&fb, tx, ty, tw, thh, 12, sel ? th->card_hi : th->card);
                 fb_draw_rrect(&fb, tx, ty, tw, thh, 12, sel ? th->accent : th->border);
-                fb_fill_rrect(&fb, tx + 42, ty + 16, 48, 48, 12, sel ? th->accent : th->panel);
-                fb_blit_alpha(&fb, tx + 55, ty + 29, HD_ICON_SZ, HD_ICON_SZ, HD_SYS_ICONS[i], sel ? th->bg : th->text);
+                fb_fill_rrect(&fb, tx + 29, ty + 16, 48, 48, 12, sel ? th->accent : th->panel);
+                fb_blit_alpha(&fb, tx + 42, ty + 29, HD_ICON_SZ, HD_ICON_SZ, HD_SYS_ICONS[i], sel ? th->bg : th->text);
                 int lw = hd_text_width(&FONT_SM, sys_items[i]);
-                fb_draw_hd_text(&fb, &FONT_SM, tx + (tw - lw) / 2, ty + 74, tw - 12, sys_items[i], sel ? th->text : th->dim);
+                fb_draw_hd_text(&fb, &FONT_SM, tx + (tw - lw) / 2, ty + 74, tw - 10, sys_items[i], sel ? th->text : th->dim);
             }
 
             int mx = 72, mw = fb.width - 96;
@@ -2771,6 +3040,12 @@ int main(void) {
                 if (rail == RAIL_AI) start_prompt_gen();
                 continue;
             }
+        }
+
+        if (sub == SUB_TETRIS && !g_tet_paused && !g_tet_over) {
+            double interval = 0.65 - (double)(g_tet_level - 1) * 0.055;
+            if (interval < 0.10) interval = 0.10;
+            if (mono_now() - g_tet_last_drop >= interval) tet_step_down();
         }
 
         if (sub == SUB_AI_OSK) {
@@ -2872,6 +3147,42 @@ int main(void) {
                     }
                 }
             }
+        } else if (sub == SUB_FILES) {
+            if (b == UI_B) sub = SUB_NONE;
+            else if (b == UI_Y) scan_files();
+            else if (g_file_count > 0) {
+                if (b == UI_UP) { g_file_cursor = (g_file_cursor + g_file_count - 1) % g_file_count; load_file_preview(g_file_cursor); }
+                else if (b == UI_DOWN) { g_file_cursor = (g_file_cursor + 1) % g_file_count; load_file_preview(g_file_cursor); }
+            }
+        } else if (sub == SUB_TETRIS) {
+            if (b == UI_B) sub = SUB_NONE;
+            else if (b == UI_START) {
+                if (g_tet_over) tet_reset();
+                else g_tet_paused = !g_tet_paused;
+            } else if (!g_tet_paused && !g_tet_over) {
+                if (b == UI_LEFT && tet_fits(g_tet_type, g_tet_rot, g_tet_x - 1, g_tet_y)) g_tet_x--;
+                else if (b == UI_RIGHT && tet_fits(g_tet_type, g_tet_rot, g_tet_x + 1, g_tet_y)) g_tet_x++;
+                else if (b == UI_DOWN) {
+                    if (tet_fits(g_tet_type, g_tet_rot, g_tet_x, g_tet_y + 1)) {
+                        g_tet_y++;
+                        g_tet_score += 1;
+                        if (g_tet_score > g_tet_high) g_tet_high = g_tet_score;
+                        g_tet_last_drop = mono_now();
+                    } else {
+                        tet_lock_and_clear();
+                    }
+                } else if (b == UI_A || b == UI_UP || b == UI_R1) tet_rotate(1);
+                else if (b == UI_X || b == UI_L1) tet_rotate(-1);
+                else if (b == UI_Y) {
+                    while (tet_fits(g_tet_type, g_tet_rot, g_tet_x, g_tet_y + 1)) {
+                        g_tet_y++;
+                        g_tet_score += 2;
+                    }
+                    if (g_tet_score > g_tet_high) g_tet_high = g_tet_score;
+                    tet_lock_and_clear();
+                    g_tet_last_drop = mono_now();
+                }
+            }
         } else if (sub == SUB_GOL) {
             if (b == UI_B) sub = SUB_NONE;
             else if (b == UI_UP) g_gol_cy = (g_gol_cy + GOL_H - 1) % GOL_H;
@@ -2941,11 +3252,10 @@ int main(void) {
                     start_prompt_gen();
                 }
             }
-        } else if (rail == RAIL_FILES) {
-            if (b == UI_Y) scan_files();
-            else if (g_file_count > 0) {
-                if (b == UI_UP) { g_file_cursor = (g_file_cursor + g_file_count - 1) % g_file_count; load_file_preview(g_file_cursor); }
-                else if (b == UI_DOWN) { g_file_cursor = (g_file_cursor + 1) % g_file_count; load_file_preview(g_file_cursor); }
+        } else if (rail == RAIL_GAMES) {
+            if (b == UI_A || b == UI_START) {
+                tet_reset();
+                sub = SUB_TETRIS;
             }
         } else if (rail == RAIL_APPS) {
             if (b == UI_LEFT || b == UI_UP) cursor = (cursor + 2) % 3;
@@ -2964,13 +3274,14 @@ int main(void) {
             }
         } else if (rail == RAIL_SYS) {
             if (b == UI_Y) g_theme_idx = 1 - g_theme_idx;
-            else if (b == UI_LEFT || b == UI_UP) sys_cursor = (sys_cursor + 3) % 4;
-            else if (b == UI_RIGHT || b == UI_DOWN) sys_cursor = (sys_cursor + 1) % 4;
+            else if (b == UI_LEFT || b == UI_UP) sys_cursor = (sys_cursor + 4) % 5;
+            else if (b == UI_RIGHT || b == UI_DOWN) sys_cursor = (sys_cursor + 1) % 5;
             else if (b == UI_A || b == UI_START) {
                 if (sys_cursor == 0) { wifi_scan_networks(); sub = SUB_WIFI; }
-                else if (sys_cursor == 1) g_theme_idx = 1 - g_theme_idx;
-                else if (sys_cursor == 2) { sync(); reboot(RB_AUTOBOOT); }
-                else if (sys_cursor == 3) { sync(); reboot(RB_POWER_OFF); }
+                else if (sys_cursor == 1) { scan_files(); sub = SUB_FILES; }
+                else if (sys_cursor == 2) g_theme_idx = 1 - g_theme_idx;
+                else if (sys_cursor == 3) { sync(); reboot(RB_AUTOBOOT); }
+                else if (sys_cursor == 4) { sync(); reboot(RB_POWER_OFF); }
             }
         }
     }

@@ -290,7 +290,7 @@ static const uint8_t ICON_YOUTUBE[484] = {
   0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
   0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
 };
-static const uint8_t *HD_RAIL_ICONS[5] = { ICON_HOME, ICON_MODEL, ICON_FILES, ICON_APPS, ICON_SYS };
+static const uint8_t *HD_RAIL_ICONS[5] = { ICON_HOME, ICON_MODEL, ICON_GAMEPAD, ICON_APPS, ICON_SYS };
 static const uint8_t *HD_APP_ICONS[3] = { ICON_LIFE, ICON_GAMEPAD, ICON_YOUTUBE };
-static const uint8_t *HD_SYS_ICONS[4] = { ICON_WIFI, ICON_THEME, ICON_REBOOT, ICON_POWER };
+static const uint8_t *HD_SYS_ICONS[5] = { ICON_WIFI, ICON_FILES, ICON_THEME, ICON_REBOOT, ICON_POWER };
 #endif
