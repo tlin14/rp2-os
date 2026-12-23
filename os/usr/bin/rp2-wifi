@@ -46,9 +46,13 @@ case "$CMD" in
     SSID="$2"
     PASS="$3"
     if [ "$SSID" = "QEMU-Ethernet" ] && [ -d /sys/class/net/eth0 ]; then
-      ip link set eth0 up 2>/dev/null || true
-      udhcpc -i eth0 -n -q -t 5 -s /etc/udhcpc/default.script 2>/dev/null
-      exit $?
+      ifconfig eth0 up 2>/dev/null || true
+      if ! udhcpc -i eth0 -n -q -t 3 -s /etc/udhcpc/default.script 2>/dev/null; then
+        ifconfig eth0 10.0.2.15 netmask 255.255.255.0 up 2>/dev/null || true
+        route add default gw 10.0.2.2 dev eth0 2>/dev/null || true
+        echo "nameserver 10.0.2.3" > /etc/resolv.conf
+      fi
+      exit 0
     fi
     bring_up_hw
     mkdir -p "$(dirname "$CONF")"
