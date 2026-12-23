@@ -121,10 +121,14 @@ EOF
     cp /work/build/pocket-ui /work/build/staging/usr/bin/pocket-ui
     cp /work/build/rp2-llm /work/build/staging/usr/bin/rp2-llm
     cp /work/build/llama-cli /work/build/staging/usr/bin/llama-cli
+    if [ -x /work/build/ffmpeg ]; then
+      cp /work/build/ffmpeg /work/build/staging/usr/bin/ffmpeg
+      chmod 755 /work/build/staging/usr/bin/ffmpeg
+    fi
     echo "rp2os" > /work/build/staging/etc/hostname
 
     rm -f /work/build/rootfs.ext4
-    mke2fs -t ext4 -O ^metadata_csum,^64bit,^orphan_file -d /work/build/staging -L RP2OS -m 0 /work/build/rootfs.ext4 80M
+    mke2fs -t ext4 -O ^metadata_csum,^64bit,^orphan_file -d /work/build/staging -L RP2OS -m 0 /work/build/rootfs.ext4 96M
 
     echo "=== Build Complete ==="
     ls -lh /work/build/llama-cli /work/build/pocket-ui /work/build/initramfs.cpio.gz /work/build/rootfs.ext4

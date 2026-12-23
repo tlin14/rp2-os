@@ -24,6 +24,7 @@
 #include "agy_logo.h"
 #include "hd_font.h"
 #include "hd_icons.h"
+#include "yt_logo.h"
 
 #define LLAMA_BIN   "/usr/bin/llama-cli"
 #define RP2LLM_BIN  "/usr/bin/rp2-llm"
@@ -169,7 +170,17 @@ static int g_yt_count = 0;
 static int g_yt_cursor = 0;
 static char g_yt_query[96] = "retroid pocket 2";
 static char g_yt_status[96] = "Press Y to load videos";
-static const char *YT_PRESETS[4] = { "retroid pocket 2", "linux handheld", "local ai llm", "lofi hip hop" };
+static const char *YT_PRESETS[8] = {
+    "retroid pocket 2",
+    "nature wildlife",
+    "retro gaming",
+    "space nasa",
+    "lofi hip hop",
+    "funny cats",
+    "linux handheld",
+    "local ai llm"
+};
+#define YT_PRESET_COUNT 8
 static int g_yt_preset_idx = 0;
 
 static const char *RAIL_TITLES[RAIL_COUNT] = { "Home", "Models", "Files", "Apps", "System" };
@@ -1258,6 +1269,224 @@ static void yt_search(const char *query) {
     else snprintf(g_yt_status, sizeof(g_yt_status), "No videos parsed for '%s'", query);
 }
 
+static int extract_url_after(const char *pos, char *dst, size_t dst_sz) {
+    const char *u = strstr(pos, "\"url\":\"");
+    if (!u || (u - pos) > 512) return 0;
+    u += 7;
+    size_t i = 0;
+    while (*u && *u != '"' && i + 1 < dst_sz) {
+        if (*u == '\\' && u[1] == 'u' && u[2] == '0' && u[3] == '0' && u[4] == '2' && u[5] == '6') {
+            dst[i++] = '&';
+            u += 6;
+        } else if (*u == '\\' && u[1] == '/') {
+            dst[i++] = '/';
+            u += 2;
+        } else if (*u == '\\' && u[1]) {
+            u++;
+            dst[i++] = *u++;
+        } else {
+            dst[i++] = *u++;
+        }
+    }
+    dst[i] = '\0';
+    return (i > 16 && strncmp(dst, "https://", 8) == 0);
+}
+
+static int yt_resolve_stream_url(const char *video_id, char *out_url, size_t out_sz) {
+    out_url[0] = '\0';
+    char cmd[1024];
+    snprintf(cmd, sizeof(cmd),
+             "/usr/bin/curl -fsSL --max-time 12 -X POST -H 'Content-Type: application/json' "
+             "-A 'com.google.ios.youtube/20.10.4 (iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X;)' "
+             "-d '{\"videoId\":\"%s\",\"context\":{\"client\":{\"clientName\":\"IOS\",\"clientVersion\":\"20.10.4\","
+             "\"deviceMake\":\"Apple\",\"deviceModel\":\"iPhone16,2\",\"osName\":\"iPhone\",\"osVersion\":\"18.3.2.22D82\","
+             "\"hl\":\"en\",\"gl\":\"US\"}},\"contentCheckOk\":true,\"racyCheckOk\":true}' "
+             "'https://www.youtube.com/youtubei/v1/player?prettyPrint=false' 2>/dev/null",
+             video_id);
+    FILE *fp = popen(cmd, "r");
+    if (!fp) return 0;
+
+    size_t cap = 512 * 1024;
+    char *json = malloc(cap);
+    if (!json) { pclose(fp); return 0; }
+    size_t len = 0;
+    while (len + 4096 < cap) {
+        size_t n = fread(json + len, 1, 4096, fp);
+        if (n == 0) break;
+        len += n;
+    }
+    json[len] = '\0';
+    pclose(fp);
+
+    if (len < 200) { free(json); return 0; }
+
+    static const char *PREF_ITAGS[] = {
+        "\"itag\":18,",
+        "\"itag\":134,",
+        "\"itag\":133,",
+        "\"itag\":135,",
+        "\"itag\":160,"
+    };
+    int found = 0;
+    for (size_t k = 0; k < sizeof(PREF_ITAGS) / sizeof(PREF_ITAGS[0]) && !found; k++) {
+        const char *p = strstr(json, PREF_ITAGS[k]);
+        if (p && extract_url_after(p, out_url, out_sz)) found = 1;
+    }
+    if (!found) {
+        const char *p = json;
+        while ((p = strstr(p, "\"url\":\"https://")) != NULL) {
+            if (extract_url_after(p, out_url, out_sz)) { found = 1; break; }
+            p += 15;
+        }
+    }
+    free(json);
+    return found;
+}
+
+static void draw_thinking_dots(Framebuffer *fb, int x, int y, int frame, const uint8_t on[3], const uint8_t off[3]);
+
+static int yt_play_video(Framebuffer *fb, int in_fds[MAX_EVENTS], int in_cnt, const YtVideo *v) {
+    const Theme *th = &THEMES[g_theme_idx];
+    uint8_t black[3] = { 8, 10, 14 };
+    uint8_t hud_bg[3] = { 14, 17, 24 };
+    uint8_t white[3] = { 240, 244, 252 };
+
+    fb_fill_rect_rgb(fb, 0, 0, fb->width, fb->height, black);
+    fb_draw_hd_text(fb, &FONT_MD, 32, 180, fb->width - 64, v->title, white);
+    fb_draw_hd_text(fb, &FONT_SM, 32, 214, fb->width - 64, v->channel, th->accent2);
+    fb_draw_hd_text(fb, &FONT_SM, 56, 254, fb->width - 88, "Resolving YouTube stream...", th->dim);
+    draw_thinking_dots(fb, 32, 256, 0, th->accent, th->border);
+    fb_draw_hd_text(fb, &FONT_XS, 32, fb->height - 32, fb->width - 64, "B: Cancel   |   R1 / START: Random Video", th->dim);
+    fb_present(fb);
+
+    char url[4096];
+    if (!yt_resolve_stream_url(v->id, url, sizeof(url))) {
+        fb_fill_rect_rgb(fb, 0, 0, fb->width, fb->height, black);
+        fb_draw_hd_text(fb, &FONT_MD, 32, 190, fb->width - 64, "Could not resolve stream", th->warn);
+        fb_draw_hd_text(fb, &FONT_SM, 32, 224, fb->width - 64, v->title, white);
+        fb_draw_hd_text(fb, &FONT_XS, 32, 260, fb->width - 64, "Press B to go back or R1/START for another random video.", th->dim);
+        fb_present(fb);
+        for (int wait = 0; wait < 120; wait++) {
+            UiButton b = poll_button(in_fds, in_cnt);
+            if (b == UI_B || b == UI_HOME) return 0;
+            if (b == UI_R1 || b == UI_START) return 1;
+            usleep(25000);
+        }
+        return 0;
+    }
+
+    int pipefd[2];
+    if (pipe(pipefd) != 0) return 0;
+
+    pid_t pid = fork();
+    if (pid == 0) {
+        close(pipefd[0]);
+        dup2(pipefd[1], STDOUT_FILENO);
+        close(pipefd[1]);
+        int devnull = open("/dev/null", O_WRONLY);
+        if (devnull >= 0) { dup2(devnull, STDERR_FILENO); close(devnull); }
+        execl("/usr/bin/ffmpeg", "ffmpeg",
+              "-nostdin", "-loglevel", "quiet",
+              "-reconnect", "1", "-reconnect_streamed", "1",
+              "-user_agent", "com.google.ios.youtube/20.10.4 (iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X;)",
+              "-i", url,
+              "-an",
+              "-vf", "scale=640:480:force_original_aspect_ratio=decrease,pad=640:480:(ow-iw)/2:(oh-ih)/2,fps=15",
+              "-pix_fmt", "rgba", "-f", "rawvideo", "pipe:1",
+              (char *)NULL);
+        _exit(127);
+    }
+    close(pipefd[1]);
+    if (pid < 0) { close(pipefd[0]); return 0; }
+
+    int flags = fcntl(pipefd[0], F_GETFL, 0);
+    fcntl(pipefd[0], F_SETFL, flags | O_NONBLOCK);
+
+    const size_t frame_bytes = (size_t)fb->width * (size_t)fb->height * 4;
+    uint8_t *frame_buf = malloc(frame_bytes);
+    if (!frame_buf) {
+        kill(pid, SIGTERM);
+        waitpid(pid, NULL, 0);
+        close(pipefd[0]);
+        return 0;
+    }
+
+    size_t got = 0;
+    int frames = 0;
+    int show_hud = 60;
+    int spin = 0;
+    int next_random = 0;
+    int running = 1;
+
+    while (running) {
+        UiButton b = poll_button(in_fds, in_cnt);
+        if (b == UI_B || b == UI_HOME) { running = 0; break; }
+        if (b == UI_R1 || b == UI_START) { next_random = 1; running = 0; break; }
+        if (b == UI_A || b == UI_X) show_hud = (show_hud > 0) ? 0 : 75;
+
+        for (int tries = 0; tries < 16; tries++) {
+            ssize_t n = read(pipefd[0], frame_buf + got, frame_bytes - got);
+            if (n > 0) {
+                got += (size_t)n;
+                if (got >= frame_bytes) break;
+            } else if (n == 0) {
+                running = 0;
+                break;
+            } else {
+                if (errno == EAGAIN || errno == EWOULDBLOCK) break;
+                running = 0;
+                break;
+            }
+        }
+
+        if (got >= frame_bytes) {
+            got = 0;
+            frames++;
+            if (fb->bpp == 32 && fb->mem) {
+                for (int y = 0; y < fb->height; y++) {
+                    uint32_t *dst = (uint32_t *)(fb->mem + (size_t)y * (size_t)fb->line_len);
+                    const uint8_t *src = frame_buf + (size_t)y * (size_t)fb->width * 4;
+                    for (int x = 0; x < fb->width; x++) {
+                        uint32_t r = src[x * 4 + 0];
+                        uint32_t g = src[x * 4 + 1];
+                        uint32_t bl = src[x * 4 + 2];
+                        dst[x] = (r << fb->ro) | (g << fb->go) | (bl << fb->bo) | (0xFFu << fb->ao);
+                    }
+                }
+            }
+            if (show_hud > 0) {
+                show_hud--;
+                fb_fill_rect_rgb(fb, 0, fb->height - 34, fb->width, 34, hud_bg);
+                fb_draw_hd_text(fb, &FONT_SM, 12, fb->height - 26, fb->width - 240, v->title, white);
+                fb_draw_hd_text(fb, &FONT_XS, fb->width - 220, fb->height - 23, 210, "B: Stop  |  R1: Random  |  A: HUD", th->accent2);
+            }
+            fb_present(fb);
+        } else if (frames == 0) {
+            if ((spin % 8) == 0) {
+                fb_fill_rect_rgb(fb, 0, 0, fb->width, fb->height, black);
+                fb_draw_hd_text(fb, &FONT_MD, 32, 180, fb->width - 64, v->title, white);
+                fb_draw_hd_text(fb, &FONT_SM, 32, 214, fb->width - 64, v->channel, th->accent2);
+                fb_draw_hd_text(fb, &FONT_SM, 56, 254, fb->width - 88, "Buffering video stream...", th->accent2);
+                draw_thinking_dots(fb, 32, 256, spin / 8, th->accent, th->border);
+                fb_draw_hd_text(fb, &FONT_XS, 32, fb->height - 32, fb->width - 64, "B: Stop   |   R1 / START: Random Video", th->dim);
+                fb_present(fb);
+            }
+            spin++;
+            usleep(12000);
+        } else {
+            usleep(4000);
+        }
+    }
+
+    free(frame_buf);
+    close(pipefd[0]);
+    kill(pid, SIGTERM);
+    usleep(50000);
+    kill(pid, SIGKILL);
+    waitpid(pid, NULL, 0);
+    return next_random;
+}
+
 static void read_mem_mb(long *free_mb, long *total_mb) {
     *free_mb = 0; *total_mb = 1000;
     FILE *f = fopen("/proc/meminfo", "r");
@@ -1856,13 +2085,14 @@ int main(void) {
                 }
             }
         } else if (sub == SUB_YOUTUBE) {
-            draw_ide_chrome(&fb, RAIL_APPS, "Up/Down: Video   X: Search   L2/R2: Topic   Y: Reload   B: Back", 1, 0);
+            draw_ide_chrome(&fb, RAIL_APPS, "A: Play   START: Random   X: Search   L2/R2: Topic   B: Back", 1, 0);
             int mx = 58, mw = fb.width - 70;
             fb_fill_rrect(&fb, mx, 48, mw, 38, 10, th->card);
             fb_draw_rrect(&fb, mx, 48, mw, 38, 10, th->accent);
             char hdr[128];
-            snprintf(hdr, sizeof(hdr), "YouTube:  %s", g_yt_query);
-            fb_draw_hd_text(&fb, &FONT_SM, mx + 14, 59, mw - 160, hdr, th->text);
+            snprintf(hdr, sizeof(hdr), "%s", g_yt_query);
+            fb_blit_rgba(&fb, mx + 12, 57, YT_LOGO_28_W, YT_LOGO_28_H, YT_LOGO_28_RGBA);
+            fb_draw_hd_text(&fb, &FONT_SM, mx + 48, 59, mw - 194, hdr, th->text);
             fb_draw_hd_text(&fb, &FONT_XS, mx + mw - 140, 61, 130, g_yt_status, th->accent2);
 
             int lw = 250;
@@ -1893,7 +2123,7 @@ int main(void) {
                 YtVideo *v = &g_yt[g_yt_cursor];
                 fb_fill_rrect(&fb, rx + 14, 110, rw - 28, 108, 10, th->bg);
                 fb_draw_rrect(&fb, rx + 14, 110, rw - 28, 108, 10, th->border);
-                fb_blit_alpha(&fb, rx + rw / 2 - 11, 152, HD_ICON_SZ, HD_ICON_SZ, ICON_YOUTUBE, th->accent);
+                fb_blit_rgba(&fb, rx + (rw - YT_LOGO_64_W) / 2, 141, YT_LOGO_64_W, YT_LOGO_64_H, YT_LOGO_64_RGBA);
                 fb_draw_hd_wrapped(&fb, &FONT_MD, rx + 14, 232, rw - 28, 316, v->title, th->text, 0);
                 char line[128];
                 snprintf(line, sizeof(line), "Channel:   %s", v->channel);
@@ -1902,7 +2132,7 @@ int main(void) {
                 fb_draw_hd_text(&fb, &FONT_SM, rx + 14, 352, rw - 28, line, th->ok);
                 snprintf(line, sizeof(line), "https://youtu.be/%s", v->id);
                 fb_draw_hd_text(&fb, &FONT_XS, rx + 14, 386, rw - 28, line, th->dim);
-                fb_draw_hd_text(&fb, &FONT_XS, rx + 14, 418, rw - 28, "X: New Search   |   L2/R2: Preset Topic", th->dim);
+                fb_draw_hd_text(&fb, &FONT_XS, rx + 14, 418, rw - 28, "A: Play Video   |   START: Random Video", th->accent2);
             } else {
                 fb_draw_hd_text(&fb, &FONT_MD, rx + 18, 130, rw - 36, "YouTube Browser", th->accent);
                 fb_draw_hd_wrapped(&fb, &FONT_SM, rx + 18, 166, rw - 36, 360, "Connect to Wi-Fi in System -> Wi-Fi (or use QEMU Ethernet), then press Y to load videos or X to search.", th->dim, 0);
@@ -1976,30 +2206,52 @@ int main(void) {
             fb_draw_rrect(&fb, mx, 80, mw, 362, 12, th->border);
             fb_draw_hd_wrapped(&fb, &FONT_SM, mx + 14, 92, mw - 28, 432, g_file_preview, th->text, 0);
         } else if (rail == RAIL_APPS) {
-            draw_ide_chrome(&fb, RAIL_APPS, "Left/Right: Select Tile   A: Open App   L1/R1: View", 1, 0);
+            draw_ide_chrome(&fb, RAIL_APPS, "Up/Down: Select App   A: Open App   L1/R1: View", 1, 0);
             const char *apps[3] = { "Game of Life", "Input Tester", "YouTube" };
+            const char *tags[3] = { "Simulation", "Hardware", "Video & Media" };
             const char *desc[3] = {
                 "Conway's Game of Life cellular automaton running natively on /dev/fb0 with Gosper Glider Gun.",
                 "Verify every Retroid Pocket 2 hardware button, both analog sticks, volume keys, and power key.",
-                "Browse and search live YouTube videos over Wi-Fi or QEMU Ethernet directly on PocketOS."
+                "Search and play live YouTube videos directly on PocketOS over Wi-Fi or QEMU Ethernet."
             };
-            for (int i = 0; i < 3; i++) {
-                int tx = 66 + i * 186;
-                int ty = 86;
-                int tw = 168, thh = 132;
-                int sel = (i == cursor);
-                fb_fill_rrect(&fb, tx, ty, tw, thh, 14, sel ? th->card_hi : th->card);
-                fb_draw_rrect(&fb, tx, ty, tw, thh, 14, sel ? th->accent : th->border);
-                fb_fill_rrect(&fb, tx + 58, ty + 22, 52, 52, 12, sel ? th->accent : th->panel);
-                fb_blit_alpha(&fb, tx + 73, ty + 37, HD_ICON_SZ, HD_ICON_SZ, HD_APP_ICONS[i], sel ? th->bg : th->text);
-                int lw = hd_text_width(&FONT_SM, apps[i]);
-                fb_draw_hd_text(&fb, &FONT_SM, tx + (tw - lw) / 2, ty + 94, tw - 12, apps[i], sel ? th->text : th->dim);
+            const int app_count = 3;
+            int lx = 58, lw = 218, ly = 50, lh = 398;
+            fb_fill_rrect(&fb, lx, ly, lw, lh, 10, th->panel);
+            fb_draw_rrect(&fb, lx, ly, lw, lh, 10, th->border);
+            int vis = 7;
+            int start = (cursor >= vis) ? (cursor - vis + 1) : 0;
+            for (int i = 0; i < vis && (start + i) < app_count; i++) {
+                int idx = start + i;
+                int ry = ly + 10 + i * 54;
+                int sel = (idx == cursor);
+                fb_fill_rrect(&fb, lx + 8, ry, lw - 16, 46, 8, sel ? th->card_hi : th->card);
+                fb_draw_rrect(&fb, lx + 8, ry, lw - 16, 46, 8, sel ? th->accent : th->border);
+                if (idx == 2) {
+                    fb_blit_rgba(&fb, lx + 16, ry + 13, YT_LOGO_28_W, YT_LOGO_28_H, YT_LOGO_28_RGBA);
+                } else {
+                    fb_fill_rrect(&fb, lx + 15, ry + 8, 30, 30, 7, sel ? th->accent : th->panel);
+                    fb_blit_alpha(&fb, lx + 19, ry + 12, HD_ICON_SZ, HD_ICON_SZ, HD_APP_ICONS[idx], sel ? th->bg : th->text);
+                }
+                fb_draw_hd_text(&fb, &FONT_SM, lx + 54, ry + 9, lw - 70, apps[idx], sel ? th->text : th->dim);
+                fb_draw_hd_text(&fb, &FONT_XS, lx + 54, ry + 27, lw - 70, tags[idx], sel ? th->accent2 : th->dim);
             }
-            fb_fill_rrect(&fb, 66, 240, fb.width - 84, 194, 12, th->card);
-            fb_draw_rrect(&fb, 66, 240, fb.width - 84, 194, 12, th->border);
-            fb_draw_hd_text(&fb, &FONT_LG, 86, 258, 480, apps[cursor], th->accent);
-            fb_draw_hd_wrapped(&fb, &FONT_MD, 86, 298, fb.width - 124, 386, desc[cursor], th->text, 0);
-            fb_draw_hd_text(&fb, &FONT_SM, 86, 400, 300, "Press A to enter app", th->ok);
+
+            int rx = lx + lw + 12, rw = fb.width - rx - 12;
+            fb_fill_rrect(&fb, rx, ly, rw, lh, 10, th->card);
+            fb_draw_rrect(&fb, rx, ly, rw, lh, 10, th->border);
+            fb_fill_rrect(&fb, rx + 16, ly + 16, rw - 32, 118, 10, th->bg);
+            fb_draw_rrect(&fb, rx + 16, ly + 16, rw - 32, 118, 10, th->border);
+            if (cursor == 2) {
+                fb_blit_rgba(&fb, rx + (rw - YT_LOGO_64_W) / 2, ly + 52, YT_LOGO_64_W, YT_LOGO_64_H, YT_LOGO_64_RGBA);
+            } else {
+                fb_fill_rrect(&fb, rx + (rw - 58) / 2, ly + 46, 58, 58, 14, th->accent);
+                fb_blit_alpha(&fb, rx + (rw - HD_ICON_SZ) / 2, ly + 64, HD_ICON_SZ, HD_ICON_SZ, HD_APP_ICONS[cursor], th->bg);
+            }
+            fb_draw_hd_text(&fb, &FONT_LG, rx + 18, ly + 152, rw - 36, apps[cursor], th->text);
+            fb_draw_hd_text(&fb, &FONT_XS, rx + 18, ly + 180, rw - 36, tags[cursor], th->accent2);
+            fb_draw_hd_wrapped(&fb, &FONT_SM, rx + 18, ly + 206, rw - 36, ly + 332, desc[cursor], th->dim, 0);
+            fb_fill_rrect(&fb, rx + 18, ly + lh - 48, 152, 32, 8, th->accent);
+            fb_draw_hd_text(&fb, &FONT_SM, rx + 36, ly + lh - 40, 128, "A: Open App", th->bg);
         } else if (rail == RAIL_SYS) {
             draw_ide_chrome(&fb, RAIL_SYS, "Left/Right: Select Tile   A: Execute   L1/R1: View", 1, 0);
             const char *sys_items[4] = { "Wi-Fi", "Theme", "Reboot", "Power Off" };
@@ -2172,14 +2424,32 @@ int main(void) {
                 g_osk_r = -1; g_osk_sug_idx = 0;
                 sub = SUB_AI_OSK;
             } else if (b == UI_L2) {
-                g_yt_preset_idx = (g_yt_preset_idx + 3) % 4;
+                g_yt_preset_idx = (g_yt_preset_idx + YT_PRESET_COUNT - 1) % YT_PRESET_COUNT;
                 yt_search(YT_PRESETS[g_yt_preset_idx]);
             } else if (b == UI_R2) {
-                g_yt_preset_idx = (g_yt_preset_idx + 1) % 4;
+                g_yt_preset_idx = (g_yt_preset_idx + 1) % YT_PRESET_COUNT;
                 yt_search(YT_PRESETS[g_yt_preset_idx]);
+            } else if (b == UI_START || b == UI_R1) {
+                if (g_yt_count == 0) {
+                    g_yt_preset_idx = rand() % YT_PRESET_COUNT;
+                    yt_search(YT_PRESETS[g_yt_preset_idx]);
+                }
+                while (g_yt_count > 0) {
+                    int idx = rand() % g_yt_count;
+                    if (g_yt_count > 1 && idx == g_yt_cursor) idx = (idx + 1) % g_yt_count;
+                    g_yt_cursor = idx;
+                    if (!yt_play_video(&fb, in_fds, in_cnt, &g_yt[g_yt_cursor])) break;
+                }
             } else if (g_yt_count > 0) {
                 if (b == UI_UP) g_yt_cursor = (g_yt_cursor + g_yt_count - 1) % g_yt_count;
                 else if (b == UI_DOWN) g_yt_cursor = (g_yt_cursor + 1) % g_yt_count;
+                else if (b == UI_A) {
+                    while (yt_play_video(&fb, in_fds, in_cnt, &g_yt[g_yt_cursor])) {
+                        int idx = rand() % g_yt_count;
+                        if (g_yt_count > 1 && idx == g_yt_cursor) idx = (idx + 1) % g_yt_count;
+                        g_yt_cursor = idx;
+                    }
+                }
             }
         } else if (sub == SUB_GOL) {
             if (b == UI_B) sub = SUB_NONE;
