@@ -1107,24 +1107,24 @@ static void draw_agent_pane(Framebuffer *fb, int cursor, int focus_main) {
 
     int mx = 218, mw = fb->width - 230;
     const char *shown_prompt = (!focus_main && !g_is_thinking) ? g_home_prompts[cursor] : g_last_prompt;
-    fb_fill_rrect(fb, mx, 78, mw, 72, 10, th->card);
-    fb_fill_rrect(fb, mx, 84, 3, 60, 1, th->accent);
-    fb_draw_rrect(fb, mx, 78, mw, 72, 10, !focus_main ? th->accent : th->border);
-    fb_draw_hd_text(fb, &FONT_SM, mx + 14, 85, 160, !focus_main ? "SELECTED PROMPT" : "YOU", th->accent);
-    fb_draw_hd_wrapped(fb, &FONT_MD, mx + 14, 104, mw - 28, 146, shown_prompt, th->text, 0);
+    fb_fill_rrect(fb, mx, 78, mw, 94, 10, th->card);
+    fb_fill_rrect(fb, mx, 84, 3, 82, 1, th->accent);
+    fb_draw_rrect(fb, mx, 78, mw, 94, 10, !focus_main ? th->accent : th->border);
+    fb_draw_hd_text(fb, &FONT_SM, mx + 14, 84, 180, !focus_main ? "SELECTED PROMPT" : "YOU", th->accent);
+    fb_draw_hd_wrapped(fb, &FONT_SM, mx + 14, 104, mw - 28, 168, shown_prompt, th->text, 0);
 
-    fb_fill_rrect(fb, mx, 158, mw, 236, 10, th->card);
-    fb_fill_rrect(fb, mx, 164, 3, 224, 1, g_is_thinking ? th->accent : th->ok);
-    fb_draw_rrect(fb, mx, 158, mw, 236, 10, focus_main ? th->accent : th->border);
+    fb_fill_rrect(fb, mx, 180, mw, 214, 10, th->card);
+    fb_fill_rrect(fb, mx, 186, 3, 202, 1, g_is_thinking ? th->accent : th->ok);
+    fb_draw_rrect(fb, mx, 180, mw, 214, 10, focus_main ? th->accent : th->border);
     if (g_is_thinking) {
-        draw_thinking_dots(fb, mx + 14, 166, g_think_frame, th->accent, th->border);
+        draw_thinking_dots(fb, mx + 14, 188, g_think_frame, th->accent, th->border);
         char thdr[64];
         snprintf(thdr, sizeof(thdr), "Thinking  %.1fs", g_think_elapsed);
-        fb_draw_hd_text(fb, &FONT_SM, mx + 32, 166, 260, thdr, th->accent2);
+        fb_draw_hd_text(fb, &FONT_SM, mx + 32, 188, 260, thdr, th->accent2);
     } else {
-        fb_draw_hd_text(fb, &FONT_SM, mx + 14, 166, 200, "ANTIGRAVITY AGENT", th->ok);
+        fb_draw_hd_text(fb, &FONT_SM, mx + 14, 188, 200, "ANTIGRAVITY AGENT", th->ok);
     }
-    fb_draw_hd_wrapped(fb, &FONT_MD, mx + 14, 190, mw - 28, 386, g_chat_output, th->text, g_chat_scroll);
+    fb_draw_hd_wrapped(fb, &FONT_MD, mx + 14, 212, mw - 28, 388, g_chat_output, th->text, g_chat_scroll);
 
     fb_fill_rrect(fb, mx, 402, mw, 44, 10, th->panel);
     fb_draw_rrect(fb, mx, 402, mw, 44, 10, th->border);
