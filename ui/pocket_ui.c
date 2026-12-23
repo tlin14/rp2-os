@@ -1020,18 +1020,22 @@ static void enter_sleep_mode(Framebuffer *fb, int in_fds[MAX_EVENTS], int in_cnt
     usleep(200000);
     drain_input_events(in_fds, in_cnt);
 
+    int allow_mem = 1;
     while (1) {
-        int pfd = open("/sys/power/state", O_WRONLY);
-        if (pfd >= 0) {
-            double t0 = mono_now();
-            ssize_t r = write(pfd, "mem", 3);
-            close(pfd);
-            if (r == 3 && (mono_now() - t0) > 0.3) {
-                if (poll_power_key_only(in_fds, in_cnt, 180)) break;
-                continue;
+        if (allow_mem) {
+            int pfd = open("/sys/power/state", O_WRONLY);
+            if (pfd >= 0) {
+                double t0 = mono_now();
+                ssize_t r = write(pfd, "mem", 3);
+                close(pfd);
+                if (r == 3 && (mono_now() - t0) > 0.3) {
+                    if (poll_power_key_only(in_fds, in_cnt, 180)) break;
+                    continue;
+                }
             }
+            allow_mem = 0;
         }
-        if (poll_power_key_only(in_fds, in_cnt, 100)) break;
+        if (poll_power_key_only(in_fds, in_cnt, 1000)) break;
     }
 
     usleep(150000);
