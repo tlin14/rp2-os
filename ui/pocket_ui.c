@@ -1172,11 +1172,90 @@ static void wifi_scan_networks(void) {
     if (g_ssid_cursor >= g_ssid_count) g_ssid_cursor = 0;
 }
 
-static void wifi_connect_ssid(const char *ssid, const char *pass) {
-    char cmd[256];
-    snprintf(cmd, sizeof(cmd), "/usr/bin/rp2-wifi connect '%s' '%s' >/dev/null 2>&1", ssid, pass);
-    (void)system(cmd);
+static void draw_thinking_dots(Framebuffer *fb, int x, int y, int frame, const uint8_t on[3], const uint8_t off[3]);
+
+static void wifi_connect_ssid(Framebuffer *fb, int in_fds[MAX_EVENTS], int in_cnt, const char *ssid, const char *pass) {
+    const Theme *th = &THEMES[g_theme_idx];
+    FILE *sf = fopen("/tmp/wifi_state", "w");
+    if (sf) { fprintf(sf, "Starting Wi-Fi..."); fclose(sf); }
+
+    pid_t pid = fork();
+    if (pid == 0) {
+        setpgid(0, 0);
+        int devnull = open("/dev/null", O_WRONLY);
+        if (devnull >= 0) { dup2(devnull, STDOUT_FILENO); dup2(devnull, STDERR_FILENO); close(devnull); }
+        execl("/usr/bin/rp2-wifi", "rp2-wifi", "connect", ssid, pass, (char *)NULL);
+        _exit(127);
+    }
+    if (pid < 0) return;
+
+    int spin = 0;
+    int status = 0;
+    int cancelled = 0;
+    struct timespec t0;
+    clock_gettime(CLOCK_MONOTONIC, &t0);
+
+    while (1) {
+        pid_t w = waitpid(pid, &status, WNOHANG);
+        if (w == pid) break;
+
+        UiButton b = poll_button(in_fds, in_cnt);
+        if (b == UI_B || b == UI_HOME) {
+            cancelled = 1;
+            kill(-pid, SIGTERM);
+            usleep(50000);
+            kill(-pid, SIGKILL);
+            waitpid(pid, NULL, 0);
+            break;
+        }
+
+        if ((spin % 4) == 0) {
+            char step[96] = "Connecting...";
+            FILE *f = fopen("/tmp/wifi_state", "r");
+            if (f) {
+                if (fgets(step, sizeof(step), f)) {
+                    size_t l = strlen(step);
+                    while (l > 0 && (step[l - 1] == '\n' || step[l - 1] == '\r')) step[--l] = '\0';
+                }
+                fclose(f);
+            }
+            struct timespec now;
+            clock_gettime(CLOCK_MONOTONIC, &now);
+            int secs = (int)(now.tv_sec - t0.tv_sec);
+
+            int mx = 110, my = 152, mw = fb->width - 220, mh = 176;
+            fb_fill_rrect(fb, mx, my, mw, mh, 12, th->card);
+            fb_draw_rrect(fb, mx, my, mw, mh, 12, th->accent);
+            char hdr[128];
+            snprintf(hdr, sizeof(hdr), "Connecting to %s", ssid);
+            fb_draw_hd_text(fb, &FONT_MD, mx + 20, my + 22, mw - 40, hdr, th->text);
+            draw_thinking_dots(fb, mx + 20, my + 68, spin / 4, th->accent, th->border);
+            fb_draw_hd_text(fb, &FONT_SM, mx + 44, my + 66, mw - 64, step, th->accent2);
+            char tm[48];
+            snprintf(tm, sizeof(tm), "Elapsed: %ds", secs);
+            fb_draw_hd_text(fb, &FONT_XS, mx + 20, my + 104, mw - 40, tm, th->dim);
+            fb_draw_hd_text(fb, &FONT_XS, mx + 20, my + 138, mw - 40, "Press B to cancel", th->warn);
+            fb_present(fb);
+        }
+        spin++;
+        usleep(30000);
+    }
+
     wifi_refresh_status();
+    if (cancelled) {
+        snprintf(g_wifi_status, sizeof(g_wifi_status), "Cancelled");
+    } else if (strncmp(g_wifi_status, "ONLINE", 6) != 0) {
+        char reason[96] = "Connection failed";
+        FILE *f = fopen("/tmp/wifi_state", "r");
+        if (f) {
+            if (fgets(reason, sizeof(reason), f)) {
+                size_t l = strlen(reason);
+                while (l > 0 && (reason[l - 1] == '\n' || reason[l - 1] == '\r')) reason[--l] = '\0';
+            }
+            fclose(f);
+        }
+        snprintf(g_wifi_status, sizeof(g_wifi_status), "OFFLINE (%s)", reason);
+    }
 }
 
 static int extract_json_field(const char *src, const char *key, char *dst, size_t dst_sz) {
@@ -1342,8 +1421,6 @@ static int yt_resolve_stream_url(const char *video_id, char *out_url, size_t out
     free(json);
     return found;
 }
-
-static void draw_thinking_dots(Framebuffer *fb, int x, int y, int frame, const uint8_t on[3], const uint8_t off[3]);
 
 static int yt_play_video(Framebuffer *fb, int in_fds[MAX_EVENTS], int in_cnt, const YtVideo *v) {
     const Theme *th = &THEMES[g_theme_idx];
@@ -2392,7 +2469,7 @@ int main(void) {
             } else if (b == UI_START && g_custom_prompt[0] != '\0') {
                 if (g_osk_mode == OSK_WIFI_PASS) {
                     sub = SUB_WIFI;
-                    if (g_ssid_cursor < g_ssid_count) wifi_connect_ssid(g_ssids[g_ssid_cursor], g_custom_prompt);
+                    if (g_ssid_cursor < g_ssid_count) wifi_connect_ssid(&fb, in_fds, in_cnt, g_ssids[g_ssid_cursor], g_custom_prompt);
                 } else if (g_osk_mode == OSK_YT_SEARCH) {
                     sub = SUB_YOUTUBE;
                     yt_search(g_custom_prompt);
@@ -2411,7 +2488,7 @@ int main(void) {
                 else if (b == UI_DOWN) g_ssid_cursor = (g_ssid_cursor + 1) % g_ssid_count;
                 else if (b == UI_A || b == UI_START) {
                     if (strcmp(g_ssids[g_ssid_cursor], "QEMU-Ethernet") == 0) {
-                        wifi_connect_ssid("QEMU-Ethernet", "");
+                        wifi_connect_ssid(&fb, in_fds, in_cnt, "QEMU-Ethernet", "");
                     } else {
                         g_osk_mode = OSK_WIFI_PASS;
                         g_custom_prompt[0] = '\0';

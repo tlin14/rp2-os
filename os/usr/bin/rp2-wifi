@@ -33,9 +33,16 @@ case "$CMD" in
       fi
     fi
     if [ -d /sys/class/net/wlan0 ] && [ -f "$CONF" ]; then
+      mkdir -p /run/wpa_supplicant
       killall wpa_supplicant 2>/dev/null || true
-      wpa_supplicant -B -i wlan0 -c "$CONF" 2>/dev/null || true
-      udhcpc -i wlan0 -n -q -t 5 -s /etc/udhcpc/default.script 2>/dev/null &
+      /usr/bin/wpa_supplicant -B -D nl80211,wext -i wlan0 -c "$CONF" 2>/dev/null || true
+      (
+        for i in 1 2 3 4 5 6 7 8; do
+          iw dev wlan0 link 2>/dev/null | grep -q "Connected" && break
+          sleep 1
+        done
+        udhcpc -i wlan0 -n -q -t 8 -s /etc/udhcpc/default.script 2>/dev/null || true
+      ) &
     fi
     ;;
   scan)
@@ -64,7 +71,8 @@ case "$CMD" in
       exit 0
     fi
     bring_up_hw
-    mkdir -p "$(dirname "$CONF")"
+    mkdir -p "$(dirname "$CONF")" /run/wpa_supplicant
+    echo "Authenticating with $SSID..." > /tmp/wifi_state
     cat <<EOF > "$CONF"
 ctrl_interface=/run/wpa_supplicant
 update_config=1
@@ -74,9 +82,26 @@ network={
 }
 EOF
     killall wpa_supplicant 2>/dev/null || true
-    wpa_supplicant -B -D nl80211,wext -i wlan0 -c "$CONF"
-    sleep 3
-    udhcpc -i wlan0 -n -q -t 8 -s /etc/udhcpc/default.script
+    /usr/bin/wpa_supplicant -B -D nl80211,wext -i wlan0 -c "$CONF" >/tmp/wpa.log 2>&1 || true
+    ASSOC=0
+    for i in 1 2 3 4 5 6 7 8 9 10; do
+      if iw dev wlan0 link 2>/dev/null | grep -q "Connected"; then
+        ASSOC=1
+        break
+      fi
+      sleep 1
+    done
+    if [ "$ASSOC" = "0" ]; then
+      echo "Auth failed (check password)" > /tmp/wifi_state
+      exit 1
+    fi
+    echo "Requesting IP address (DHCP)..." > /tmp/wifi_state
+    if udhcpc -i wlan0 -n -q -t 8 -s /etc/udhcpc/default.script >/tmp/dhcp.log 2>&1; then
+      echo "Connected" > /tmp/wifi_state
+      exit 0
+    fi
+    echo "DHCP failed (no IP)" > /tmp/wifi_state
+    exit 1
     ;;
   status)
     for iface in wlan0 eth0; do

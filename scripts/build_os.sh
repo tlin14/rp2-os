@@ -84,7 +84,7 @@ docker run --rm --platform=linux/arm/v7 \
     ln -sf /bin/sh /work/build/staging/system/bin/sh
 
     cp /lib/ld-musl-armhf.so.1 /work/build/staging/lib/
-    for bin in /usr/bin/curl /usr/sbin/wpa_supplicant /usr/sbin/iw; do
+    for bin in /usr/bin/curl /sbin/wpa_supplicant /usr/sbin/iw; do
       if [ -x "$bin" ]; then
         cp "$bin" /work/build/staging/usr/bin/
         for lib in $(ldd "$bin" 2>/dev/null | grep -o "/[^ ]*"); do
