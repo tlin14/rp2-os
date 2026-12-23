@@ -985,33 +985,58 @@ static void drain_input_events(int fds[MAX_EVENTS], int count) {
     g_power_held = 0;
 }
 
+static int poll_power_key_only(int in_fds[MAX_EVENTS], int in_cnt, int timeout_ms) {
+    fd_set rfds;
+    FD_ZERO(&rfds);
+    int maxfd = -1;
+    for (int i = 0; i < in_cnt; i++) {
+        if (in_fds[i] >= 0) {
+            FD_SET(in_fds[i], &rfds);
+            if (in_fds[i] > maxfd) maxfd = in_fds[i];
+        }
+    }
+    if (maxfd < 0) { usleep((useconds_t)timeout_ms * 1000u); return 0; }
+    struct timeval tv;
+    tv.tv_sec = timeout_ms / 1000;
+    tv.tv_usec = (timeout_ms % 1000) * 1000;
+    if (select(maxfd + 1, &rfds, NULL, NULL, &tv) <= 0) return 0;
+    int woke = 0;
+    for (int i = 0; i < in_cnt; i++) {
+        if (in_fds[i] >= 0 && FD_ISSET(in_fds[i], &rfds)) {
+            struct input_event ev;
+            while (read(in_fds[i], &ev, sizeof(ev)) == (ssize_t)sizeof(ev)) {
+                if (ev.type == EV_KEY && ev.code == KEY_POWER && ev.value == 1) woke = 1;
+            }
+        }
+    }
+    return woke;
+}
+
 static void enter_sleep_mode(Framebuffer *fb, int in_fds[MAX_EVENTS], int in_cnt) {
     write_sysfs("/sys/class/leds/lcd-backlight/brightness", "0");
     set_indicator_leds(0);
     if (fb->fd >= 0) ioctl(fb->fd, FBIOBLANK, FB_BLANK_POWERDOWN);
     set_cpu_governor("powersave");
+    usleep(200000);
+    drain_input_events(in_fds, in_cnt);
 
-    int pfd = open("/sys/power/state", O_WRONLY);
-    int suspended = 0;
-    if (pfd >= 0) {
-        double t0 = mono_now();
-        ssize_t r = write(pfd, "mem", 3);
-        close(pfd);
-        if (r == 3 && (mono_now() - t0) > 0.5) suspended = 1;
-    }
-
-    if (!suspended) {
-        while (1) {
-            UiButton b = poll_button(in_fds, in_cnt);
-            if (b == UI_POWER) break;
-            usleep(50000);
+    while (1) {
+        int pfd = open("/sys/power/state", O_WRONLY);
+        if (pfd >= 0) {
+            double t0 = mono_now();
+            ssize_t r = write(pfd, "mem", 3);
+            close(pfd);
+            if (r == 3 && (mono_now() - t0) > 0.3) {
+                if (poll_power_key_only(in_fds, in_cnt, 180)) break;
+                continue;
+            }
         }
-    } else {
-        usleep(150000);
-        drain_input_events(in_fds, in_cnt);
+        if (poll_power_key_only(in_fds, in_cnt, 100)) break;
     }
 
-    set_cpu_governor("performance");
+    usleep(150000);
+    drain_input_events(in_fds, in_cnt);
+    set_cpu_governor("interactive");
     if (fb->fd >= 0) ioctl(fb->fd, FBIOBLANK, FB_BLANK_UNBLANK);
     write_sysfs("/sys/class/leds/lcd-backlight/brightness", "180");
     set_indicator_leds(1);
