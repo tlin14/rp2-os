@@ -177,6 +177,7 @@ typedef struct {
 static YtVideo g_yt[MAX_YT];
 static int g_yt_count = 0;
 static int g_yt_cursor = 0;
+static int g_yt_autoloaded = 0;
 static char g_yt_query[96] = "trending today";
 static char g_yt_status[96] = "Press Y to load videos";
 static const char *YT_PRESETS[8] = {
@@ -1469,6 +1470,7 @@ static void yt_search(Framebuffer *fb, int in_fds[MAX_EVENTS], int in_cnt, const
     }
     free(html);
     if (g_yt_count > 0) {
+        g_yt_autoloaded = 1;
         snprintf(g_yt_status, sizeof(g_yt_status), "%d videos", g_yt_count);
         yt_load_thumb(g_yt[0].id);
     } else {
@@ -2723,6 +2725,11 @@ int main(void) {
             if (g_gol_delay_ms > 100) usleep((useconds_t)(g_gol_delay_ms - 100) * 1000u);
             continue;
         }
+        if (sub == SUB_YOUTUBE && g_yt_count == 0 && !g_yt_autoloaded && net_link_state() > 0) {
+            g_yt_autoloaded = 1;
+            yt_search(&fb, in_fds, in_cnt, g_yt_query);
+        }
+
         if (b == UI_NONE) continue;
 
         if (b == UI_POWER && sub != SUB_INPUT_TEST) {
