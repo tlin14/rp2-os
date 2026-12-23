@@ -191,7 +191,7 @@ static const char *YT_PRESETS[8] = {
 };
 #define YT_PRESET_COUNT 8
 static int g_yt_preset_idx = 0;
-static int g_audio_vol = 9;
+static int g_audio_vol = 10;
 
 static const char *RAIL_TITLES[RAIL_COUNT] = { "Home", "Models", "Files", "Apps", "System" };
 
@@ -1969,6 +1969,30 @@ static void draw_footer_wifi_icon(Framebuffer *fb, int cx, int by, int online, c
     }
 }
 
+static void draw_footer_vol_icon(Framebuffer *fb, int x, int cy, int vol, const uint8_t col[3], const uint8_t mute_col[3]) {
+    fb_fill_rect_rgb(fb, x, cy - 2, 3, 5, col);
+    for (int i = 0; i < 4; i++) {
+        fb_fill_rect_rgb(fb, x + 3 + i, cy - 2 - i, 1, 5 + i * 2, col);
+    }
+    if (vol <= 0) {
+        for (int i = 0; i < 5; i++) {
+            fb_blend_pixel(fb, x + 9 + i, cy - 2 + i, mute_col[0], mute_col[1], mute_col[2], 255);
+            fb_blend_pixel(fb, x + 13 - i, cy - 2 + i, mute_col[0], mute_col[1], mute_col[2], 255);
+        }
+    } else {
+        int waves = (vol >= 10) ? 2 : 1;
+        for (int w = 0; w < waves; w++) {
+            int r = 3 + w * 3;
+            for (int a = -45; a <= 45; a += 15) {
+                float rad = (float)a * 3.14159265f / 180.0f;
+                int px = x + 7 + (int)roundf(cosf(rad) * (float)r);
+                int py = cy + (int)roundf(sinf(rad) * (float)r);
+                fb_blend_pixel(fb, px, py, col[0], col[1], col[2], 235);
+            }
+        }
+    }
+}
+
 static void draw_ide_chrome(Framebuffer *fb, RailTab active_rail,
                             const char *footer_hint, int focus_main, int show_sidebar) {
     const Theme *th = &THEMES[g_theme_idx];
@@ -2043,7 +2067,17 @@ static void draw_ide_chrome(Framebuffer *fb, RailTab active_rail,
     fb_draw_hd_text(fb, &FONT_XS, wlbl_x, sy, 48, wlbl, net ? th->ok : th->dim);
     draw_footer_wifi_icon(fb, wlbl_x - 11, 474, net > 0, net ? th->ok : th->dim, th->warn);
 
-    int hint_max = wlbl_x - 32;
+    int wifi_left = wlbl_x - 22;
+    fb_fill_rect_rgb(fb, wifi_left - 6, 463, 1, 12, th->border);
+    char vlbl[16];
+    int vpct = (g_audio_vol * 100) / 15;
+    snprintf(vlbl, sizeof(vlbl), "%d%%", vpct);
+    int vw = hd_text_width(&FONT_XS, vlbl);
+    int vlbl_x = wifi_left - 14 - vw;
+    fb_draw_hd_text(fb, &FONT_XS, vlbl_x, sy, 36, vlbl, g_audio_vol > 0 ? th->text : th->dim);
+    draw_footer_vol_icon(fb, vlbl_x - 17, 469, g_audio_vol, g_audio_vol > 0 ? th->accent2 : th->dim, th->warn);
+
+    int hint_max = vlbl_x - 32;
     if (hint_max > 80) fb_draw_hd_text(fb, &FONT_XS, 12, sy, hint_max, footer_hint, th->text);
 }
 
@@ -2704,6 +2738,11 @@ int main(void) {
             g_prev_context[0] = '\0';
             start_prompt_gen();
             continue;
+        }
+
+        if (sub != SUB_INPUT_TEST && sub != SUB_GOL) {
+            if (b == UI_VOL_UP) { set_system_vol(g_audio_vol + 2); continue; }
+            if (b == UI_VOL_DOWN) { set_system_vol(g_audio_vol - 2); continue; }
         }
 
         if (sub == SUB_NONE) {
