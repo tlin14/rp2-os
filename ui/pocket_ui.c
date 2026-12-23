@@ -3201,15 +3201,15 @@ int main(void) {
             fb_draw_hd_text(&fb, &FONT_SM, rx + 32, ly + lh - 40, 144, gbtn[cursor], th->bg);
         } else if (rail == RAIL_APPS) {
             draw_ide_chrome(&fb, RAIL_APPS, "Up/Down: Select App   A: Open App   L1/R1: View", 1, 0);
-            const char *apps[4] = { "Game of Life", "Input Tester", "YouTube", "Web Browser" };
-            const char *tags[4] = { "Simulation", "Hardware", "Video & Media", "Internet" };
+            const char *apps[4] = { "Web Browser", "YouTube", "Input Tester", "Game of Life" };
+            const char *tags[4] = { "Internet", "Video & Media", "Hardware", "Simulation" };
             const char *desc[4] = {
-                "Conway's Game of Life cellular automaton running natively on /dev/fb0 with Gosper Glider Gun.",
-                "Verify every Retroid Pocket 2 hardware button, both analog sticks, volume keys, and power key.",
+                "Lightweight native web browser and search reader with clickable links, history, and quick news bookmarks.",
                 "Search and play live YouTube videos directly on PocketOS over Wi-Fi or QEMU Ethernet.",
-                "Lightweight native web browser and search reader with clickable links, history, and quick news bookmarks."
+                "Verify every Retroid Pocket 2 hardware button, both analog sticks, volume keys, and power key.",
+                "Conway's Game of Life cellular automaton running natively on /dev/fb0 with Gosper Glider Gun."
             };
-            const uint8_t *aicons[4] = { HD_APP_ICONS[0], HD_APP_ICONS[1], HD_APP_ICONS[2], HD_SYS_ICONS[0] };
+            const uint8_t *aicons[4] = { HD_SYS_ICONS[0], HD_APP_ICONS[2], HD_APP_ICONS[1], HD_APP_ICONS[0] };
             const int app_count = 4;
             if (cursor < 0 || cursor >= app_count) cursor = 0;
             int lx = 58, lw = 218, ly = 50, lh = 398;
@@ -3223,7 +3223,7 @@ int main(void) {
                 int sel = (idx == cursor);
                 fb_fill_rrect(&fb, lx + 8, ry, lw - 16, 46, 8, sel ? th->card_hi : th->card);
                 fb_draw_rrect(&fb, lx + 8, ry, lw - 16, 46, 8, sel ? th->accent : th->border);
-                if (idx == 2) {
+                if (idx == 1) {
                     fb_blit_rgba(&fb, lx + 16, ry + 13, YT_LOGO_28_W, YT_LOGO_28_H, YT_LOGO_28_RGBA);
                 } else {
                     fb_fill_rrect(&fb, lx + 15, ry + 8, 30, 30, 7, sel ? th->accent : th->panel);
@@ -3238,7 +3238,7 @@ int main(void) {
             fb_draw_rrect(&fb, rx, ly, rw, lh, 10, th->border);
             fb_fill_rrect(&fb, rx + 16, ly + 16, rw - 32, 118, 10, th->bg);
             fb_draw_rrect(&fb, rx + 16, ly + 16, rw - 32, 118, 10, th->border);
-            if (cursor == 2) {
+            if (cursor == 1) {
                 fb_blit_rgba(&fb, rx + (rw - YT_LOGO_64_W) / 2, ly + 52, YT_LOGO_64_W, YT_LOGO_64_H, YT_LOGO_64_RGBA);
             } else {
                 fb_fill_rrect(&fb, rx + (rw - 58) / 2, ly + 46, 58, 58, 14, th->accent);
@@ -3592,17 +3592,17 @@ int main(void) {
             else if (b == UI_RIGHT || b == UI_DOWN) cursor = (cursor + 1) % 4;
             else if (b == UI_A || b == UI_START) {
                 if (cursor == 0) {
+                    sub = SUB_BROWSER;
+                    if (!g_web_loaded) web_open_url(&fb, WEB_BM_URLS[g_web_bm_idx], 0);
+                } else if (cursor == 1) {
+                    sub = SUB_YOUTUBE;
+                    if (g_yt_count == 0) yt_search(&fb, in_fds, in_cnt, g_yt_query);
+                } else if (cursor == 2) {
+                    sub = SUB_INPUT_TEST;
+                } else {
                     if (gol_population() == 0) { gol_clear(); gol_spawn_gun(2, 2); }
                     g_gol_running = 1;
                     sub = SUB_GOL;
-                } else if (cursor == 1) {
-                    sub = SUB_INPUT_TEST;
-                } else if (cursor == 2) {
-                    sub = SUB_YOUTUBE;
-                    if (g_yt_count == 0) yt_search(&fb, in_fds, in_cnt, g_yt_query);
-                } else {
-                    sub = SUB_BROWSER;
-                    if (!g_web_loaded) web_open_url(&fb, WEB_BM_URLS[g_web_bm_idx], 0);
                 }
             }
         } else if (rail == RAIL_SYS) {
