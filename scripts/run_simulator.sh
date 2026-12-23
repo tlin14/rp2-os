@@ -8,32 +8,29 @@ if [ ! -f "$SIM_DIR/vmlinuz-virt" ] || [ ! -f "$SIM_DIR/sim-initramfs.cpio.gz" ]
   "$ROOT_DIR/scripts/build_sim.sh"
 fi
 
-echo "Launching PocketOS ARMv7 Simulator (Cortex-A7 x4, 1 GB RAM, 640x480 at crisp 2x Retina scale)..."
+echo "Launching PocketOS ARMv7 Simulator (Cortex-A7 x4, 1 GB RAM, 640x480 at 2x Retina scale)..."
 echo "Controls: Arrows = D-Pad | Z = A | X = B | A = X | S = Y | Enter = Start | Shift = Select"
 echo "          Q = L1 | W = R1 | 1 = L2 | 2 = R2 | H = Home | -/= = Vol-/Vol+"
 echo "Close the QEMU window or press Ctrl+C here to exit."
 
-# Wait for virtio-gpu to switch to 640x480, then resize to exact 4:3 (640x480 content + 28px titlebar)
 (
-  sleep 5
-  for _ in 1 2 3 4 5; do
-    if osascript -e '
+  sleep 4
+  while pgrep -f "qemu-system-arm.*rootfs.ext4" >/dev/null 2>&1; do
+    osascript -e '
       tell application "System Events"
         set procs to (every process whose name contains "qemu")
         if (count of procs) > 0 then
           set p to item 1 of procs
           if (count of windows of p) > 0 then
-            set position of window 1 of p to {535, 280}
-            set size of window 1 of p to {640, 508}
-            set frontmost of p to true
-            return "ok"
+            set curSize to size of window 1 of p
+            if (item 1 of curSize is not 640) or (item 2 of curSize is not 508) then
+              set size of window 1 of p to {640, 508}
+            end if
           end if
         end if
       end tell
-    ' 2>/dev/null | grep -q "ok"; then
-      break
-    fi
-    sleep 0.5
+    ' >/dev/null 2>&1 || true
+    sleep 2
   done
 ) &
 
