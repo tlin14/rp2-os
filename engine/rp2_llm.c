@@ -634,6 +634,7 @@ static void print_token(const char *tok) {
     while (*p) {
         if (p[0] == 0xC4 && p[1] == 0xA0) { putchar(' '); p += 2; }
         else if (p[0] == 0xC4 && p[1] == 0x8A) { putchar('\n'); p += 2; }
+        else if (p[0] == 0xE2 && p[1] == 0x96 && p[2] == 0x81) { putchar(' '); p += 3; }
         else { putchar(*p); p++; }
     }
     fflush(stdout);

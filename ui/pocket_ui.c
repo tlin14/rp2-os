@@ -1252,15 +1252,12 @@ static void play_boot_splash(Framebuffer *fb) {
     const Theme *th = &THEMES[g_theme_idx];
     const int bar_w = 180;
     const int bx = (fb->width - bar_w) / 2;
-    const int by = 342;
-    const char *title = "Antigravity";
-    int tw = hd_text_width(&FONT_LG, title);
+    const int by = 326;
 
     for (int f = 0; f <= 24; f++) {
         fb_fill_rect_rgb(fb, 0, 0, fb->width, fb->height, th->bg);
-        fb_blit_rgba(fb, (fb->width - AGY_LOGO_44_W) / 2, 168, AGY_LOGO_44_W, AGY_LOGO_44_H, AGY_LOGO_44_RGBA);
-        fb_draw_hd_text(fb, &FONT_LG, (fb->width - tw) / 2, 232, 300, title, th->text);
-        draw_thinking_dots(fb, (fb->width - 12) / 2, 290, f / 2, th->accent, th->border);
+        fb_blit_rgba(fb, (fb->width - AGY_LOGO_44_W) / 2, 198, AGY_LOGO_44_W, AGY_LOGO_44_H, AGY_LOGO_44_RGBA);
+        draw_thinking_dots(fb, (fb->width - 12) / 2, 276, f / 2, th->accent, th->border);
         fb_fill_rrect(fb, bx, by, bar_w, 6, 3, th->card);
         int fill = (bar_w * f) / 24;
         if (fill < 8) fill = 8;
