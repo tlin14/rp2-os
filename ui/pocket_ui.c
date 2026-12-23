@@ -1220,7 +1220,7 @@ static void yt_search(const char *query) {
     FILE *fp = popen(cmd, "r");
     if (!fp) { snprintf(g_yt_status, sizeof(g_yt_status), "curl failed (check Wi-Fi)"); return; }
 
-    size_t cap = 600 * 1024;
+    size_t cap = 3 * 1024 * 1024;
     char *html = malloc(cap);
     if (!html) { pclose(fp); return; }
     size_t len = 0;
@@ -1306,7 +1306,7 @@ static int yt_resolve_stream_url(const char *video_id, char *out_url, size_t out
     FILE *fp = popen(cmd, "r");
     if (!fp) return 0;
 
-    size_t cap = 512 * 1024;
+    size_t cap = 1024 * 1024;
     char *json = malloc(cap);
     if (!json) { pclose(fp); return 0; }
     size_t len = 0;
