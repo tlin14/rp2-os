@@ -1380,25 +1380,32 @@ int main(void) {
                 }
                 ModelInfo *m = &g_models[cursor < g_model_count ? cursor : 0];
                 int mx = 218, mw = fb.width - 230;
-                fb_fill_rrect(&fb, mx, 80, mw, 294, 12, th->card);
-                fb_draw_rrect(&fb, mx, 80, mw, 294, 12, th->border);
+                fb_fill_rrect(&fb, mx, 80, mw, 326, 12, th->card);
+                fb_draw_rrect(&fb, mx, 80, mw, 326, 12, th->border);
                 fb_blit_rgba(&fb, mx + 18, 96, AGY_LOGO_44_W, AGY_LOGO_44_H, AGY_LOGO_44_RGBA);
                 fb_draw_hd_text(&fb, &FONT_SM, mx + 74, 102, 220, "LOCAL MODEL INSPECTOR", th->dim);
                 fb_draw_hd_text(&fb, &FONT_MD, mx + 74, 122, mw - 92, m->name, th->text);
                 fb_fill_rect_rgb(&fb, mx + 18, 156, mw - 36, 1, th->border);
 
+                double est_tps = 1.0;
+                if (m->size_mb > 0) {
+                    if (m->is_rp2m) est_tps = (m->size_mb <= 40) ? 20.0 : (1200.0 / (double)m->size_mb);
+                    else est_tps = 480.0 / (double)m->size_mb;
+                }
                 char info[96];
                 snprintf(info, sizeof(info), "Engine:        %s", m->is_rp2m ? "RP2 Bare-Metal NEON" : "llama.cpp GGUF");
                 fb_draw_hd_text(&fb, &FONT_MD, mx + 18, 172, mw - 36, info, m->is_rp2m ? th->accent2 : th->dim);
                 snprintf(info, sizeof(info), "Weight Size:   %ld MB", m->size_mb);
-                fb_draw_hd_text(&fb, &FONT_MD, mx + 18, 202, mw - 36, info, th->ok);
+                fb_draw_hd_text(&fb, &FONT_MD, mx + 18, 202, mw - 36, info, th->text);
+                snprintf(info, sizeof(info), "Est. Speed:    ~%.1f tok/s", est_tps);
+                fb_draw_hd_text(&fb, &FONT_MD, mx + 18, 232, mw - 36, info, th->ok);
                 snprintf(info, sizeof(info), "Storage:       %s", m->loc);
-                fb_draw_hd_text(&fb, &FONT_MD, mx + 18, 232, mw - 36, info, th->text);
+                fb_draw_hd_text(&fb, &FONT_MD, mx + 18, 262, mw - 36, info, th->text);
                 snprintf(info, sizeof(info), "Status:        %s", (cursor == g_selected_model) ? "Active in Agent" : "Ready to load");
-                fb_draw_hd_text(&fb, &FONT_MD, mx + 18, 262, mw - 36, info, (cursor == g_selected_model) ? th->ok : th->dim);
+                fb_draw_hd_text(&fb, &FONT_MD, mx + 18, 292, mw - 36, info, (cursor == g_selected_model) ? th->ok : th->dim);
 
-                fb_fill_rrect(&fb, mx + 18, 312, 210, 38, 10, th->accent);
-                fb_draw_hd_text(&fb, &FONT_MD, mx + 36, 322, 180, "A: Use This Model", th->bg);
+                fb_fill_rrect(&fb, mx + 18, 342, 210, 38, 10, th->accent);
+                fb_draw_hd_text(&fb, &FONT_MD, mx + 36, 352, 180, "A: Use This Model", th->bg);
             }
         } else if (rail == RAIL_FILES) {
             draw_ide_chrome(&fb, RAIL_FILES, g_file_count > 0 ? g_files[g_file_cursor].name : "explorer",
