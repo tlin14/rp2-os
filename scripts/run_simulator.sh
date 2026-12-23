@@ -14,7 +14,7 @@ echo "          Q = L1 | W = R1 | 1 = L2 | 2 = R2 | H = Home | -/= = Vol-/Vol+"
 echo "Close the QEMU window or press Ctrl+C here to exit."
 
 (
-  sleep 4
+  sleep 2
   while pgrep -f "qemu-system-arm.*rootfs.ext4" >/dev/null 2>&1; do
     osascript -e '
       tell application "System Events"
@@ -23,8 +23,8 @@ echo "Close the QEMU window or press Ctrl+C here to exit."
           set p to item 1 of procs
           if (count of windows of p) > 0 then
             set curSize to size of window 1 of p
-            if (item 1 of curSize is not 640) or (item 2 of curSize is not 508) then
-              set size of window 1 of p to {640, 508}
+            if (item 1 of curSize is not 960) or (item 2 of curSize is not 748) then
+              set size of window 1 of p to {960, 748}
             end if
           end if
         end if
