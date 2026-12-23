@@ -18,6 +18,7 @@
 #include <sys/statvfs.h>
 #include <sys/time.h>
 #include <sys/wait.h>
+#include <time.h>
 #include <unistd.h>
 
 #include "agy_logo.h"
@@ -25,9 +26,11 @@
 #include "hd_icons.h"
 
 #define LLAMA_BIN   "/usr/bin/llama-cli"
+#define RP2LLM_BIN  "/usr/bin/rp2-llm"
 #define MAX_EVENTS  16
 #define MAX_MODELS  16
 #define MAX_FILES   24
+#define NUM_PROMPTS 5
 
 typedef struct {
     int fd;
@@ -154,19 +157,25 @@ typedef enum {
 
 static const char *RAIL_TITLES[RAIL_COUNT] = { "Home", "Models", "Files", "Apps", "System" };
 
-static const char *PROMPT_LABELS[] = {
-    "How a CPU works",
-    "3 Focus tips",
-    "Pocket AI haiku",
-    "Linux boot primer"
+static const char *FALLBACK_PROMPTS[] = {
+    "Explain how an ARM CPU executes instructions.",
+    "Give 3 sharp tips for deep focus today.",
+    "Write a haiku about a pocket AI computer.",
+    "How does Linux initramfs boot a handheld?",
+    "Suggest a 15-minute offline creative project.",
+    "Explain how quantization shrinks neural networks.",
+    "Write a 3-line sci-fi story set on Mars.",
+    "Give 3 mental math tricks for daily life.",
+    "Explain how an eMMC flash chip stores bits.",
+    "Create a short morning routine for engineers."
 };
-static const char *PRESET_PROMPTS[] = {
-    "Explain how an ARM CPU executes instructions in 3 concise bullet points.",
-    "Give me 3 sharp productivity tips for deep focus today.",
-    "Write a short haiku about an offline pocket AI computer.",
-    "Explain how Linux initramfs and switch_root work in 3 short sentences."
-};
-static const int NUM_PROMPTS = 4;
+#define FALLBACK_COUNT ((int)(sizeof(FALLBACK_PROMPTS) / sizeof(FALLBACK_PROMPTS[0])))
+
+static char g_home_prompts[NUM_PROMPTS][128];
+static pid_t g_pgen_pid = -1;
+static int g_pgen_fd = -1;
+static char g_pgen_buf[1024];
+static size_t g_pgen_len = 0;
 
 static const char *OSK_ROWS[4] = {
     "1234567890",
@@ -183,6 +192,7 @@ typedef struct {
     char path[256];
     char loc[16];
     long size_mb;
+    int is_rp2m;
 } ModelInfo;
 
 static ModelInfo g_models[MAX_MODELS];
@@ -709,17 +719,21 @@ static void enter_sleep_mode(Framebuffer *fb, int in_fds[MAX_EVENTS], int in_cnt
     write_sysfs("/sys/class/leds/lcd-backlight/brightness", "180");
 }
 
-static void scan_models_in(const char *dir_path, const char *loc_tag) {
+static void scan_models_in(const char *dir_path, const char *loc_tag, int want_rp2m) {
     DIR *d = opendir(dir_path);
     if (!d) return;
     struct dirent *ent;
     while ((ent = readdir(d)) != NULL && g_model_count < MAX_MODELS) {
         size_t len = strlen(ent->d_name);
-        if (len > 5 && strcmp(ent->d_name + len - 5, ".gguf") == 0) {
+        int match = want_rp2m
+            ? (len > 5 && strcmp(ent->d_name + len - 5, ".rp2m") == 0)
+            : (len > 5 && strcmp(ent->d_name + len - 5, ".gguf") == 0);
+        if (match) {
             ModelInfo *m = &g_models[g_model_count];
             snprintf(m->name, sizeof(m->name), "%s", ent->d_name);
             snprintf(m->path, sizeof(m->path), "%s/%s", dir_path, ent->d_name);
             snprintf(m->loc, sizeof(m->loc), "%s", loc_tag);
+            m->is_rp2m = want_rp2m;
             struct stat st;
             m->size_mb = (stat(m->path, &st) == 0) ? (long)(st.st_size / (1024 * 1024)) : 0;
             g_model_count++;
@@ -730,9 +744,96 @@ static void scan_models_in(const char *dir_path, const char *loc_tag) {
 
 static void scan_models(void) {
     g_model_count = 0;
-    scan_models_in("/mnt/internal/models", "Internal eMMC");
-    scan_models_in("/mnt/sd/rp2os/models", "MicroSD");
+    scan_models_in("/mnt/internal/models", "Internal eMMC", 1);
+    scan_models_in("/mnt/sd/rp2os/models", "MicroSD", 1);
+    scan_models_in("/mnt/internal/models", "Internal eMMC", 0);
+    scan_models_in("/mnt/sd/rp2os/models", "MicroSD", 0);
     if (g_selected_model >= g_model_count) g_selected_model = 0;
+}
+
+static void shuffle_fallback_prompts(void) {
+    int idx[FALLBACK_COUNT];
+    for (int i = 0; i < FALLBACK_COUNT; i++) idx[i] = i;
+    for (int i = FALLBACK_COUNT - 1; i > 0; i--) {
+        int j = rand() % (i + 1);
+        int t = idx[i]; idx[i] = idx[j]; idx[j] = t;
+    }
+    for (int i = 0; i < NUM_PROMPTS; i++) {
+        snprintf(g_home_prompts[i], sizeof(g_home_prompts[i]), "%s", FALLBACK_PROMPTS[idx[i]]);
+    }
+}
+
+static void stop_prompt_gen(void) {
+    if (g_pgen_fd >= 0) { close(g_pgen_fd); g_pgen_fd = -1; }
+    if (g_pgen_pid > 0) { kill(g_pgen_pid, SIGTERM); waitpid(g_pgen_pid, NULL, 0); g_pgen_pid = -1; }
+}
+
+static void start_prompt_gen(void) {
+    stop_prompt_gen();
+    shuffle_fallback_prompts();
+    if (g_model_count == 0) return;
+
+    int pfd[2];
+    if (pipe(pfd) < 0) return;
+    pid_t pid = fork();
+    if (pid < 0) { close(pfd[0]); close(pfd[1]); return; }
+    if (pid == 0) {
+        close(pfd[0]);
+        dup2(pfd[1], STDOUT_FILENO);
+        int dn = open("/dev/null", O_WRONLY);
+        if (dn >= 0) { dup2(dn, STDERR_FILENO); close(dn); }
+        close(pfd[1]);
+        const char *meta = "List 5 short creative questions to ask an offline AI assistant, one per line, max 6 words each, no numbering:";
+        if (g_models[g_selected_model].is_rp2m && access(RP2LLM_BIN, X_OK) == 0) {
+            execl(RP2LLM_BIN, RP2LLM_BIN, "-m", g_models[g_selected_model].path,
+                  "-t", "4", "-n", "64", "--temp", "0.9", "-p", meta, (char *)NULL);
+        } else {
+            execl(LLAMA_BIN, LLAMA_BIN, "-m", g_models[g_selected_model].path,
+                  "-t", "4", "-c", "256", "-n", "64", "--temp", "0.9",
+                  "--no-display-prompt", "--single-turn", "-p", meta, (char *)NULL);
+        }
+        _exit(127);
+    }
+    close(pfd[1]);
+    fcntl(pfd[0], F_SETFL, O_NONBLOCK);
+    g_pgen_fd = pfd[0];
+    g_pgen_pid = pid;
+    g_pgen_len = 0;
+    g_pgen_buf[0] = '\0';
+}
+
+static void poll_prompt_gen(void) {
+    if (g_pgen_fd < 0) return;
+    char tmp[128];
+    ssize_t n = read(g_pgen_fd, tmp, sizeof(tmp));
+    if (n > 0) {
+        size_t take = (size_t)n;
+        if (g_pgen_len + take >= sizeof(g_pgen_buf) - 1) take = sizeof(g_pgen_buf) - 1 - g_pgen_len;
+        if (take > 0) {
+            memcpy(g_pgen_buf + g_pgen_len, tmp, take);
+            g_pgen_len += take;
+            g_pgen_buf[g_pgen_len] = '\0';
+        }
+        return;
+    }
+    if (n < 0 && (errno == EAGAIN || errno == EWOULDBLOCK)) return;
+
+    close(g_pgen_fd);
+    g_pgen_fd = -1;
+    if (g_pgen_pid > 0) { waitpid(g_pgen_pid, NULL, 0); g_pgen_pid = -1; }
+
+    int count = 0;
+    char *line = g_pgen_buf;
+    while (line && *line && count < NUM_PROMPTS) {
+        char *nl = strchr(line, '\n');
+        if (nl) *nl = '\0';
+        while (*line == ' ' || *line == '-' || *line == '*' || *line == '\t' || (*line >= '0' && *line <= '9') || *line == '.') line++;
+        if (strlen(line) >= 8 && strstr(line, "<think>") == NULL && strstr(line, "</think>") == NULL) {
+            snprintf(g_home_prompts[count], sizeof(g_home_prompts[count]), "%s", line);
+            count++;
+        }
+        line = nl ? nl + 1 : NULL;
+    }
 }
 
 static void scan_files_in(const char *dir_path) {
@@ -909,7 +1010,7 @@ static void draw_thinking_dots(Framebuffer *fb, int x, int y, int frame, const u
 }
 
 static void draw_ide_chrome(Framebuffer *fb, RailTab active_rail, const char *tab_title,
-                            const char *footer_hint, int focus_main) {
+                            const char *footer_hint, int focus_main, int show_sidebar) {
     const Theme *th = &THEMES[g_theme_idx];
 
     fb_fill_rect_rgb(fb, 0, 0, fb->width, fb->height, th->bg);
@@ -929,7 +1030,7 @@ static void draw_ide_chrome(Framebuffer *fb, RailTab active_rail, const char *ta
 
     fb_fill_rrect(fb, 550, 7, 78, 24, 10, th->card);
     fb_draw_rrect(fb, 550, 7, 78, 24, 10, th->border);
-    if (g_is_thinking) {
+    if (g_is_thinking || g_pgen_fd >= 0) {
         draw_thinking_dots(fb, 558, 13, g_think_frame, th->accent, th->border);
         fb_draw_hd_text(fb, &FONT_SM, 576, 12, 48, "Think", th->accent2);
     } else {
@@ -937,8 +1038,8 @@ static void draw_ide_chrome(Framebuffer *fb, RailTab active_rail, const char *ta
         fb_draw_hd_text(fb, &FONT_SM, 575, 12, 48, "Ready", th->ok);
     }
 
-    fb_fill_rect_rgb(fb, 0, 38, 48, 412, th->rail);
-    fb_fill_rect_rgb(fb, 47, 38, 1, 412, th->border);
+    fb_fill_rect_rgb(fb, 0, 38, 48, 420, th->rail);
+    fb_fill_rect_rgb(fb, 47, 38, 1, 420, th->border);
     for (int i = 0; i < RAIL_COUNT; i++) {
         int ry = 48 + i * 74;
         if (i == (int)active_rail) {
@@ -951,16 +1052,19 @@ static void draw_ide_chrome(Framebuffer *fb, RailTab active_rail, const char *ta
         }
     }
 
-    fb_fill_rect_rgb(fb, 48, 38, 158, 412, th->panel);
-    fb_fill_rect_rgb(fb, 205, 38, 1, 412, focus_main ? th->border : th->accent);
-    fb_draw_hd_text(fb, &FONT_SM, 60, 48, 136, RAIL_TITLES[active_rail], th->dim);
-    fb_fill_rect_rgb(fb, 56, 68, 142, 1, th->border);
+    int tab_x = show_sidebar ? 206 : 48;
+    if (show_sidebar) {
+        fb_fill_rect_rgb(fb, 48, 38, 158, 420, th->panel);
+        fb_fill_rect_rgb(fb, 205, 38, 1, 420, focus_main ? th->border : th->accent);
+        fb_draw_hd_text(fb, &FONT_SM, 60, 48, 136, RAIL_TITLES[active_rail], th->dim);
+        fb_fill_rect_rgb(fb, 56, 68, 142, 1, th->border);
+    }
 
-    fb_fill_rect_rgb(fb, 206, 38, fb->width - 206, 31, th->rail);
-    fb_fill_rect_rgb(fb, 206, 68, fb->width - 206, 1, th->border);
-    fb_fill_rrect(fb, 212, 42, 190, 26, 6, th->bg);
-    fb_fill_rect_rgb(fb, 218, 42, 178, 2, focus_main ? th->accent : th->border);
-    fb_draw_hd_text(fb, &FONT_SM, 224, 48, 168, tab_title, th->text);
+    fb_fill_rect_rgb(fb, tab_x, 38, fb->width - tab_x, 31, th->rail);
+    fb_fill_rect_rgb(fb, tab_x, 68, fb->width - tab_x, 1, th->border);
+    fb_fill_rrect(fb, tab_x + 6, 42, 190, 26, 6, th->bg);
+    fb_fill_rect_rgb(fb, tab_x + 12, 42, 178, 2, focus_main ? th->accent : th->border);
+    fb_draw_hd_text(fb, &FONT_SM, tab_x + 18, 48, 168, tab_title, th->text);
 
     if (g_last_tps > 0.05) {
         char tps[24];
@@ -969,36 +1073,37 @@ static void draw_ide_chrome(Framebuffer *fb, RailTab active_rail, const char *ta
         fb_draw_hd_text(fb, &FONT_SM, 550, 47, 74, tps, th->ok);
     }
 
-    fb_fill_rect_rgb(fb, 0, 450, fb->width, 30, th->status_bg);
-    fb_fill_rect_rgb(fb, 0, 450, fb->width, 1, th->border);
-    fb_draw_hd_text(fb, &FONT_SM, 12, 458, 490, footer_hint, th->text);
+    fb_fill_rect_rgb(fb, 0, 458, fb->width, 22, th->status_bg);
+    fb_fill_rect_rgb(fb, 0, 458, fb->width, 1, th->border);
+    int sy = 458 + (22 - FONT_XS.line_h) / 2 + 1;
+    fb_draw_hd_text(fb, &FONT_XS, 12, sy, 500, footer_hint, th->text);
     long free_mb = 0, total_mb = 1000;
     read_mem_mb(&free_mb, &total_mb);
     char mem[24];
     snprintf(mem, sizeof(mem), "RAM %ld MB", free_mb);
-    int mw = hd_text_width(&FONT_SM, mem);
-    fb_draw_hd_text(fb, &FONT_SM, fb->width - mw - 12, 458, 130, mem, th->accent2);
+    int mw = hd_text_width(&FONT_XS, mem);
+    fb_draw_hd_text(fb, &FONT_XS, fb->width - mw - 12, sy, 120, mem, th->accent2);
 }
 
 static void draw_agent_pane(Framebuffer *fb, int cursor, int focus_main) {
     const Theme *th = &THEMES[g_theme_idx];
 
     for (int i = 0; i < NUM_PROMPTS; i++) {
-        int y = 78 + i * 44;
+        int y = 76 + i * 44;
         if (i == cursor && !focus_main) {
             fb_fill_rrect(fb, 56, y, 142, 36, 8, th->card_hi);
             fb_fill_rrect(fb, 56, y + 6, 3, 24, 1, th->accent);
             fb_draw_rrect(fb, 56, y, 142, 36, 8, th->border);
-            fb_draw_hd_text(fb, &FONT_SM, 66, y + 11, 126, PROMPT_LABELS[i], th->text);
+            fb_draw_hd_text(fb, &FONT_SM, 66, y + 11, 126, g_home_prompts[i], th->text);
         } else {
-            fb_draw_hd_text(fb, &FONT_SM, 66, y + 11, 126, PROMPT_LABELS[i], th->dim);
+            fb_draw_hd_text(fb, &FONT_SM, 66, y + 11, 126, g_home_prompts[i], th->dim);
         }
     }
 
-    fb_fill_rrect(fb, 56, 384, 142, 52, 10, th->card);
-    fb_draw_rrect(fb, 56, 384, 142, 52, 10, th->border);
-    fb_draw_hd_text(fb, &FONT_SM, 68, 394, 120, "X: Custom Prompt", th->accent);
-    fb_draw_hd_text(fb, &FONT_SM, 68, 413, 120, "A: Run Selected", th->dim);
+    fb_fill_rrect(fb, 56, 392, 142, 54, 10, th->card);
+    fb_draw_rrect(fb, 56, 392, 142, 54, 10, th->border);
+    fb_draw_hd_text(fb, &FONT_SM, 66, 402, 124, "X: Type Prompt", th->accent);
+    fb_draw_hd_text(fb, &FONT_SM, 66, 421, 124, "Y: New Prompts", th->dim);
 
     int mx = 218, mw = fb->width - 230;
     fb_fill_rrect(fb, mx, 78, mw, 52, 10, th->card);
@@ -1007,9 +1112,9 @@ static void draw_agent_pane(Framebuffer *fb, int cursor, int focus_main) {
     fb_draw_hd_text(fb, &FONT_SM, mx + 14, 85, 80, "YOU", th->accent);
     fb_draw_hd_text(fb, &FONT_MD, mx + 14, 103, mw - 24, g_last_prompt, th->text);
 
-    fb_fill_rrect(fb, mx, 138, mw, 250, 10, th->card);
-    fb_fill_rrect(fb, mx, 144, 3, 238, 1, g_is_thinking ? th->accent : th->ok);
-    fb_draw_rrect(fb, mx, 138, mw, 250, 10, focus_main ? th->accent : th->border);
+    fb_fill_rrect(fb, mx, 138, mw, 256, 10, th->card);
+    fb_fill_rrect(fb, mx, 144, 3, 244, 1, g_is_thinking ? th->accent : th->ok);
+    fb_draw_rrect(fb, mx, 138, mw, 256, 10, focus_main ? th->accent : th->border);
     if (g_is_thinking) {
         draw_thinking_dots(fb, mx + 14, 146, g_think_frame, th->accent, th->border);
         char thdr[64];
@@ -1018,11 +1123,11 @@ static void draw_agent_pane(Framebuffer *fb, int cursor, int focus_main) {
     } else {
         fb_draw_hd_text(fb, &FONT_SM, mx + 14, 146, 200, "ANTIGRAVITY AGENT", th->ok);
     }
-    fb_draw_hd_wrapped(fb, &FONT_MD, mx + 14, 170, mw - 28, 378, g_chat_output, th->text, g_chat_scroll);
+    fb_draw_hd_wrapped(fb, &FONT_MD, mx + 14, 170, mw - 28, 386, g_chat_output, th->text, g_chat_scroll);
 
-    fb_fill_rrect(fb, mx, 396, mw, 42, 10, th->panel);
-    fb_draw_rrect(fb, mx, 396, mw, 42, 10, th->border);
-    fb_draw_hd_text(fb, &FONT_SM, mx + 14, 410, mw - 28, "Ask Antigravity anything...   (A: Run  |  X: Type  |  Right: Scroll)", th->dim);
+    fb_fill_rrect(fb, mx, 402, mw, 44, 10, th->panel);
+    fb_draw_rrect(fb, mx, 402, mw, 44, 10, th->border);
+    fb_draw_hd_text(fb, &FONT_SM, mx + 14, 417, mw - 28, "Ask Antigravity anything...   (A: Run | X: Type | Y: Refresh)", th->dim);
 }
 
 static void run_llm_prompt(Framebuffer *fb, const char *prompt, int cursor, int in_fds[MAX_EVENTS], int in_cnt) {
@@ -1046,11 +1151,18 @@ static void run_llm_prompt(Framebuffer *fb, const char *prompt, int cursor, int 
         int dn = open("/dev/null", O_WRONLY);
         if (dn >= 0) { dup2(dn, STDERR_FILENO); close(dn); }
         close(pfd[1]);
-        execl(LLAMA_BIN, LLAMA_BIN,
-              "-m", g_models[g_selected_model].path,
-              "-t", "4", "-c", "512", "-n", "96",
-              "--temp", "0.6", "--no-display-prompt", "--single-turn",
-              "-p", prompt, (char *)NULL);
+        if (g_models[g_selected_model].is_rp2m && access(RP2LLM_BIN, X_OK) == 0) {
+            execl(RP2LLM_BIN, RP2LLM_BIN,
+                  "-m", g_models[g_selected_model].path,
+                  "-t", "4", "-n", "96", "--temp", "0.6",
+                  "-p", prompt, (char *)NULL);
+        } else {
+            execl(LLAMA_BIN, LLAMA_BIN,
+                  "-m", g_models[g_selected_model].path,
+                  "-t", "4", "-c", "512", "-n", "96",
+                  "--temp", "0.6", "--no-display-prompt", "--single-turn",
+                  "-p", prompt, (char *)NULL);
+        }
         _exit(127);
     }
     close(pfd[1]);
@@ -1073,7 +1185,7 @@ static void run_llm_prompt(Framebuffer *fb, const char *prompt, int cursor, int 
         gettimeofday(&t1, NULL);
         g_think_elapsed = (double)(t1.tv_sec - t0.tv_sec) + (double)(t1.tv_usec - t0.tv_usec) * 1e-6;
         g_think_frame++;
-        draw_ide_chrome(fb, RAIL_AI, "agent.chat", "B: Stop   |   Running locally on Cortex-A7", 1);
+        draw_ide_chrome(fb, RAIL_AI, "agent.chat", "B: Stop   |   Running locally on Cortex-A7", 1, 1);
         draw_agent_pane(fb, cursor, 1);
         fb_present(fb);
 
@@ -1136,6 +1248,7 @@ static void run_llm_prompt(Framebuffer *fb, const char *prompt, int cursor, int 
 }
 
 int main(void) {
+    srand((unsigned int)time(NULL) ^ (unsigned int)getpid());
     Framebuffer fb;
     fb_init(&fb);
     open_retroid_input();
@@ -1144,6 +1257,7 @@ int main(void) {
 
     scan_models();
     scan_files();
+    start_prompt_gen();
     gol_clear();
     gol_spawn_gun(2, 2);
 
@@ -1157,9 +1271,13 @@ int main(void) {
     while (1) {
         const Theme *th = &THEMES[g_theme_idx];
         if ((tick++ % 5) == 0) sample_load();
+        if (g_pgen_fd >= 0) {
+            poll_prompt_gen();
+            g_think_frame++;
+        }
 
         if (sub == SUB_AI_OSK) {
-            draw_ide_chrome(&fb, RAIL_AI, "composer.osk", "A: Key   B: Delete   X: Space   Start: Send", 1);
+            draw_ide_chrome(&fb, RAIL_AI, "composer.osk", "A: Key   B: Delete   X: Space   Start: Send", 1, 1);
             int mx = 218, mw = fb.width - 230;
             fb_fill_rrect(&fb, mx, 80, mw, 76, 10, th->card);
             fb_draw_rrect(&fb, mx, 80, mw, 76, 10, th->accent);
@@ -1187,8 +1305,8 @@ int main(void) {
         } else if (sub == SUB_GOL) {
             char title[36];
             snprintf(title, sizeof(title), "life.sim  (%s G:%d)", g_gol_running ? "RUN" : "PAU", g_gol_gen);
-            draw_ide_chrome(&fb, RAIL_APPS, title, "Start: Play/Pause   A: Cell   R1: Gun   B: Back", 1);
-            int cell = 9, ox = 220, oy = 82;
+            draw_ide_chrome(&fb, RAIL_APPS, title, "Start: Play/Pause   A: Cell   R1: Gun   B: Back", 1, 0);
+            int cell = 11, ox = 98, oy = 84;
             fb_fill_rrect(&fb, ox - 6, oy - 6, GOL_W * cell + 12, GOL_H * cell + 12, 8, th->card);
             fb_draw_rrect(&fb, ox - 6, oy - 6, GOL_W * cell + 12, GOL_H * cell + 12, 8, th->border);
             for (int y = 0; y < GOL_H; y++) {
@@ -1199,34 +1317,34 @@ int main(void) {
             }
             fb_draw_rrect(&fb, ox + g_gol_cx * cell, oy + g_gol_cy * cell, cell + 1, cell + 1, 2, th->warn);
         } else if (sub == SUB_INPUT_TEST) {
-            draw_ide_chrome(&fb, RAIL_APPS, "input.test", "Press any button to test   |   Home: Exit", 1);
-            int mx = 218, mw = fb.width - 230;
-            fb_fill_rrect(&fb, mx, 80, mw, 162, 12, th->card);
-            fb_draw_rrect(&fb, mx, 80, mw, 162, 12, th->accent);
-            fb_draw_hd_text(&fb, &FONT_SM, mx + 18, 94, 200, "LAST HARDWARE EVENT", th->dim);
+            draw_ide_chrome(&fb, RAIL_APPS, "input.test", "Press any button to test   |   Home: Exit", 1, 0);
+            int mx = 68, mw = fb.width - 88;
+            fb_fill_rrect(&fb, mx, 84, mw, 166, 12, th->card);
+            fb_draw_rrect(&fb, mx, 84, mw, 166, 12, th->accent);
+            fb_draw_hd_text(&fb, &FONT_SM, mx + 22, 98, 240, "LAST HARDWARE EVENT", th->dim);
             char buf[64];
             snprintf(buf, sizeof(buf), "Button:  %s", g_last_btn_name);
-            fb_draw_hd_text(&fb, &FONT_LG, mx + 18, 122, mw - 36, buf, th->accent);
+            fb_draw_hd_text(&fb, &FONT_LG, mx + 22, 128, mw - 44, buf, th->accent);
             snprintf(buf, sizeof(buf), "GPIO / Code:  %u", g_last_raw_code);
-            fb_draw_hd_text(&fb, &FONT_MD, mx + 18, 166, mw - 36, buf, th->text);
-            fb_draw_hd_text(&fb, &FONT_SM, mx + 18, 206, mw - 36, "Press HOME to exit Input Tester", th->ok);
+            fb_draw_hd_text(&fb, &FONT_MD, mx + 22, 172, mw - 44, buf, th->text);
+            fb_draw_hd_text(&fb, &FONT_SM, mx + 22, 212, mw - 44, "Press HOME to exit Input Tester", th->ok);
 
-            fb_fill_rrect(&fb, mx, 258, mw, 174, 12, th->panel);
-            fb_draw_rrect(&fb, mx, 258, mw, 174, 12, th->border);
-            fb_draw_hd_text(&fb, &FONT_SM, mx + 18, 274, 240, "SUPPORTED INPUTS", th->dim);
-            fb_draw_hd_text(&fb, &FONT_MD, mx + 18, 304, mw - 36, "D-Pad, Left Analog, Right Slider", th->text);
-            fb_draw_hd_text(&fb, &FONT_MD, mx + 18, 336, mw - 36, "A  B  X  Y   |   L1  R1  L2  R2", th->text);
-            fb_draw_hd_text(&fb, &FONT_MD, mx + 18, 368, mw - 36, "START  SELECT  VOL+  VOL-  POWER", th->text);
-            fb_draw_hd_text(&fb, &FONT_SM, mx + 18, 404, mw - 36, "Native /dev/retroid_input + mtk-kpd", th->dim);
+            fb_fill_rrect(&fb, mx, 266, mw, 174, 12, th->panel);
+            fb_draw_rrect(&fb, mx, 266, mw, 174, 12, th->border);
+            fb_draw_hd_text(&fb, &FONT_SM, mx + 22, 282, 240, "SUPPORTED INPUTS", th->dim);
+            fb_draw_hd_text(&fb, &FONT_MD, mx + 22, 312, mw - 44, "D-Pad, Left Analog, Right Slider", th->text);
+            fb_draw_hd_text(&fb, &FONT_MD, mx + 22, 344, mw - 44, "A  B  X  Y   |   L1  R1  L2  R2", th->text);
+            fb_draw_hd_text(&fb, &FONT_MD, mx + 22, 376, mw - 44, "START  SELECT  VOL+  VOL-  POWER", th->text);
+            fb_draw_hd_text(&fb, &FONT_SM, mx + 22, 412, mw - 44, "Native /dev/retroid_input + mtk-kpd", th->dim);
         } else if (rail == RAIL_AI) {
             draw_ide_chrome(&fb, RAIL_AI, "agent.chat",
-                            focus_main ? "Up/Down: Scroll   Left: Prompts   X: Type" : "A: Run   X: Type   L1/R1: Switch View",
-                            focus_main);
+                            focus_main ? "Up/Down: Scroll   Left: Prompts   X: Type" : "A: Run   X: Type   Y: New Prompts   L1/R1: View",
+                            focus_main, 1);
             draw_agent_pane(&fb, cursor, focus_main);
         } else if (rail == RAIL_MODELS) {
-            draw_ide_chrome(&fb, RAIL_MODELS, "models.gguf", "A: Activate Model   Y: Rescan   L1/R1: View", 0);
+            draw_ide_chrome(&fb, RAIL_MODELS, "models.cfg", "A: Activate Model   Y: Rescan   L1/R1: View", 0, 1);
             if (g_model_count == 0) {
-                fb_draw_hd_text(&fb, &FONT_SM, 60, 84, 130, "No .gguf found", th->warn);
+                fb_draw_hd_text(&fb, &FONT_SM, 60, 84, 130, "No models found", th->warn);
             } else {
                 for (int i = 0; i < g_model_count && i < 7; i++) {
                     int y = 78 + i * 44;
@@ -1241,27 +1359,29 @@ int main(void) {
                 }
                 ModelInfo *m = &g_models[cursor < g_model_count ? cursor : 0];
                 int mx = 218, mw = fb.width - 230;
-                fb_fill_rrect(&fb, mx, 80, mw, 286, 12, th->card);
-                fb_draw_rrect(&fb, mx, 80, mw, 286, 12, th->border);
+                fb_fill_rrect(&fb, mx, 80, mw, 294, 12, th->card);
+                fb_draw_rrect(&fb, mx, 80, mw, 294, 12, th->border);
                 fb_blit_rgba(&fb, mx + 18, 96, AGY_LOGO_44_W, AGY_LOGO_44_H, AGY_LOGO_44_RGBA);
-                fb_draw_hd_text(&fb, &FONT_SM, mx + 74, 102, 200, "LOCAL MODEL INSPECTOR", th->dim);
+                fb_draw_hd_text(&fb, &FONT_SM, mx + 74, 102, 220, "LOCAL MODEL INSPECTOR", th->dim);
                 fb_draw_hd_text(&fb, &FONT_MD, mx + 74, 122, mw - 92, m->name, th->text);
                 fb_fill_rect_rgb(&fb, mx + 18, 156, mw - 36, 1, th->border);
 
                 char info[96];
+                snprintf(info, sizeof(info), "Engine:        %s", m->is_rp2m ? "RP2 Bare-Metal NEON" : "llama.cpp GGUF");
+                fb_draw_hd_text(&fb, &FONT_MD, mx + 18, 172, mw - 36, info, m->is_rp2m ? th->accent2 : th->dim);
                 snprintf(info, sizeof(info), "Weight Size:   %ld MB", m->size_mb);
-                fb_draw_hd_text(&fb, &FONT_MD, mx + 18, 174, mw - 36, info, th->ok);
+                fb_draw_hd_text(&fb, &FONT_MD, mx + 18, 202, mw - 36, info, th->ok);
                 snprintf(info, sizeof(info), "Storage:       %s", m->loc);
-                fb_draw_hd_text(&fb, &FONT_MD, mx + 18, 206, mw - 36, info, th->text);
+                fb_draw_hd_text(&fb, &FONT_MD, mx + 18, 232, mw - 36, info, th->text);
                 snprintf(info, sizeof(info), "Status:        %s", (cursor == g_selected_model) ? "Active in Agent" : "Ready to load");
-                fb_draw_hd_text(&fb, &FONT_MD, mx + 18, 238, mw - 36, info, (cursor == g_selected_model) ? th->ok : th->dim);
+                fb_draw_hd_text(&fb, &FONT_MD, mx + 18, 262, mw - 36, info, (cursor == g_selected_model) ? th->ok : th->dim);
 
-                fb_fill_rrect(&fb, mx + 18, 294, 210, 38, 10, th->accent);
-                fb_draw_hd_text(&fb, &FONT_MD, mx + 36, 304, 180, "A: Use This Model", th->bg);
+                fb_fill_rrect(&fb, mx + 18, 312, 210, 38, 10, th->accent);
+                fb_draw_hd_text(&fb, &FONT_MD, mx + 36, 322, 180, "A: Use This Model", th->bg);
             }
         } else if (rail == RAIL_FILES) {
             draw_ide_chrome(&fb, RAIL_FILES, g_file_count > 0 ? g_files[g_file_cursor].name : "explorer",
-                            "Up/Down: Select File   Y: Refresh   L1/R1: View", 0);
+                            "Up/Down: Select File   Y: Refresh   L1/R1: View", 0, 1);
             for (int i = 0; i < g_file_count && i < 8; i++) {
                 int y = 78 + i * 42;
                 if (i == g_file_cursor) {
@@ -1272,81 +1392,85 @@ int main(void) {
                 fb_draw_hd_text(&fb, &FONT_SM, 66, y + 10, 126, g_files[i].name, (i == g_file_cursor) ? th->text : th->dim);
             }
             int mx = 218, mw = fb.width - 230;
-            fb_fill_rrect(&fb, mx, 80, mw, 356, 12, th->card);
-            fb_draw_rrect(&fb, mx, 80, mw, 356, 12, th->border);
-            fb_draw_hd_wrapped(&fb, &FONT_SM, mx + 14, 92, mw - 28, 426, g_file_preview, th->text, 0);
+            fb_fill_rrect(&fb, mx, 80, mw, 362, 12, th->card);
+            fb_draw_rrect(&fb, mx, 80, mw, 362, 12, th->border);
+            fb_draw_hd_wrapped(&fb, &FONT_SM, mx + 14, 92, mw - 28, 432, g_file_preview, th->text, 0);
         } else if (rail == RAIL_APPS) {
-            draw_ide_chrome(&fb, RAIL_APPS, "apps.launcher", "A: Launch App   L1/R1: Switch View", 0);
+            draw_ide_chrome(&fb, RAIL_APPS, "apps.grid", "Left/Right: Select Tile   A: Open App   L1/R1: View", 1, 0);
             const char *apps[2] = { "Game of Life", "Input Tester" };
             const char *desc[2] = {
                 "Conway's Game of Life cellular automaton running natively on /dev/fb0 with Gosper Glider Gun.",
                 "Verify every Retroid Pocket 2 hardware button, both analog sticks, volume keys, and power key."
             };
             for (int i = 0; i < 2; i++) {
-                int y = 78 + i * 46;
-                if (i == cursor) {
-                    fb_fill_rrect(&fb, 56, y, 142, 38, 8, th->card_hi);
-                    fb_fill_rrect(&fb, 56, y + 6, 3, 26, 1, th->accent);
-                    fb_draw_rrect(&fb, 56, y, 142, 38, 8, th->border);
-                }
-                fb_draw_hd_text(&fb, &FONT_SM, 66, y + 12, 126, apps[i], (i == cursor) ? th->text : th->dim);
+                int tx = 72 + i * 164;
+                int ty = 92;
+                int tw = 144, thh = 132;
+                int sel = (i == cursor);
+                fb_fill_rrect(&fb, tx, ty, tw, thh, 14, sel ? th->card_hi : th->card);
+                fb_draw_rrect(&fb, tx, ty, tw, thh, 14, sel ? th->accent : th->border);
+                fb_fill_rrect(&fb, tx + 46, ty + 24, 52, 52, 12, sel ? th->accent : th->panel);
+                fb_blit_alpha(&fb, tx + 61, ty + 39, HD_ICON_SZ, HD_ICON_SZ, HD_APP_ICONS[i], sel ? th->bg : th->text);
+                int lw = hd_text_width(&FONT_SM, apps[i]);
+                fb_draw_hd_text(&fb, &FONT_SM, tx + (tw - lw) / 2, ty + 94, tw - 12, apps[i], sel ? th->text : th->dim);
             }
-            int mx = 218, mw = fb.width - 230;
-            fb_fill_rrect(&fb, mx, 80, mw, 236, 12, th->card);
-            fb_draw_rrect(&fb, mx, 80, mw, 236, 12, th->border);
-            fb_draw_hd_text(&fb, &FONT_LG, mx + 20, 98, mw - 40, apps[cursor], th->accent);
-            fb_draw_hd_wrapped(&fb, &FONT_MD, mx + 20, 140, mw - 40, 240, desc[cursor], th->text, 0);
-            fb_fill_rrect(&fb, mx + 20, 256, 168, 38, 10, th->accent);
-            fb_draw_hd_text(&fb, &FONT_MD, mx + 38, 266, 140, "A: Launch App", th->bg);
+            fb_fill_rrect(&fb, 72, 248, fb.width - 96, 186, 12, th->card);
+            fb_draw_rrect(&fb, 72, 248, fb.width - 96, 186, 12, th->border);
+            fb_draw_hd_text(&fb, &FONT_LG, 92, 266, 480, apps[cursor], th->accent);
+            fb_draw_hd_wrapped(&fb, &FONT_MD, 92, 306, fb.width - 136, 390, desc[cursor], th->text, 0);
+            fb_draw_hd_text(&fb, &FONT_SM, 92, 404, 300, "Press A to enter app", th->ok);
         } else if (rail == RAIL_SYS) {
-            draw_ide_chrome(&fb, RAIL_SYS, "system.monitor", "A: Execute   Y: Cycle Theme   L1/R1: View", 0);
-            const char *sys_items[3] = { "Switch Theme", "Reboot RP2", "Power Off" };
+            draw_ide_chrome(&fb, RAIL_SYS, "settings.sys", "Left/Right: Select Tile   A: Execute   L1/R1: View", 1, 0);
+            const char *sys_items[3] = { "Theme", "Reboot", "Power Off" };
             for (int i = 0; i < 3; i++) {
-                int y = 78 + i * 46;
-                if (i == sys_cursor) {
-                    fb_fill_rrect(&fb, 56, y, 142, 38, 8, th->card_hi);
-                    fb_fill_rrect(&fb, 56, y + 6, 3, 26, 1, th->accent);
-                    fb_draw_rrect(&fb, 56, y, 142, 38, 8, th->border);
-                }
-                fb_draw_hd_text(&fb, &FONT_SM, 66, y + 12, 126, sys_items[i], (i == sys_cursor) ? th->text : th->dim);
+                int tx = 72 + i * 184;
+                int ty = 86;
+                int tw = 164, thh = 104;
+                int sel = (i == sys_cursor);
+                fb_fill_rrect(&fb, tx, ty, tw, thh, 12, sel ? th->card_hi : th->card);
+                fb_draw_rrect(&fb, tx, ty, tw, thh, 12, sel ? th->accent : th->border);
+                fb_fill_rrect(&fb, tx + 58, ty + 16, 48, 48, 12, sel ? th->accent : th->panel);
+                fb_blit_alpha(&fb, tx + 71, ty + 29, HD_ICON_SZ, HD_ICON_SZ, HD_SYS_ICONS[i], sel ? th->bg : th->text);
+                int lw = hd_text_width(&FONT_SM, sys_items[i]);
+                fb_draw_hd_text(&fb, &FONT_SM, tx + (tw - lw) / 2, ty + 74, tw - 12, sys_items[i], sel ? th->text : th->dim);
             }
-            int mx = 218, mw = fb.width - 230;
-            fb_fill_rrect(&fb, mx, 80, mw, 162, 12, th->card);
-            fb_draw_rrect(&fb, mx, 80, mw, 162, 12, th->border);
+
+            int mx = 72, mw = fb.width - 96;
+            fb_fill_rrect(&fb, mx, 208, mw, 114, 12, th->card);
+            fb_draw_rrect(&fb, mx, 208, mw, 114, 12, th->border);
             long free_mb = 0, total_mb = 1000;
             read_mem_mb(&free_mb, &total_mb);
             char buf[64];
-            snprintf(buf, sizeof(buf), "Memory Available:  %ld / %ld MB", free_mb, total_mb);
-            fb_draw_hd_text(&fb, &FONT_MD, mx + 16, 94, mw - 32, buf, th->text);
-
-            int bar_w = mw - 32;
-            fb_fill_rrect(&fb, mx + 16, 122, bar_w, 14, 6, th->bg);
+            snprintf(buf, sizeof(buf), "RAM Available: %ld / %ld MB", free_mb, total_mb);
+            fb_draw_hd_text(&fb, &FONT_SM, mx + 16, 222, 260, buf, th->text);
+            int bar_w = 240;
+            fb_fill_rrect(&fb, mx + 16, 246, bar_w, 12, 5, th->bg);
             int uw = (int)(((total_mb - free_mb) * bar_w) / (total_mb > 0 ? total_mb : 1));
-            if (uw < 14) uw = 14;
+            if (uw < 12) uw = 12;
             if (uw > bar_w) uw = bar_w;
-            fb_fill_rrect(&fb, mx + 16, 122, uw, 14, 6, th->accent);
+            fb_fill_rrect(&fb, mx + 16, 246, uw, 12, 5, th->accent);
+            snprintf(buf, sizeof(buf), "Theme: %s", th->name);
+            fb_draw_hd_text(&fb, &FONT_SM, mx + 16, 274, 260, buf, th->accent2);
+            fb_draw_hd_text(&fb, &FONT_XS, mx + 16, 298, 260, "MT6580 Quad Cortex-A7 NEON", th->dim);
 
-            fb_fill_rrect(&fb, mx + 16, 148, bar_w, 78, 8, th->bg);
-            fb_draw_rrect(&fb, mx + 16, 148, bar_w, 78, 8, th->border);
+            fb_fill_rrect(&fb, mx + 276, 222, mw - 292, 86, 8, th->bg);
+            fb_draw_rrect(&fb, mx + 276, 222, mw - 292, 86, 8, th->border);
             for (int i = 0; i < HIST_N; i++) {
                 int idx = (g_load_pos + i) % HIST_N;
-                int h = (g_load_hist[idx] * 64) / 100;
+                int h = (g_load_hist[idx] * 70) / 100;
                 if (h < 4) h = 4;
-                fb_fill_rrect(&fb, mx + 24 + i * 15, 220 - h, 10, h, 3, th->ok);
+                fb_fill_rrect(&fb, mx + 284 + i * 10, 302 - h, 7, h, 2, th->ok);
             }
 
-            fb_fill_rrect(&fb, mx, 254, mw, 182, 12, th->card);
-            fb_draw_rrect(&fb, mx, 254, mw, 182, 12, th->border);
+            fb_fill_rrect(&fb, mx, 336, mw, 104, 12, th->card);
+            fb_draw_rrect(&fb, mx, 336, mw, 104, 12, th->border);
             long emmc_f = 0, emmc_t = 0, sd_f = 0, sd_t = 0;
             read_disk_mb("/mnt/internal", &emmc_f, &emmc_t);
             read_disk_mb("/mnt/sd", &sd_f, &sd_t);
-            snprintf(buf, sizeof(buf), "Theme:      %s", th->name);
-            fb_draw_hd_text(&fb, &FONT_MD, mx + 16, 272, mw - 32, buf, th->accent2);
-            snprintf(buf, sizeof(buf), "Internal:   %ld / %ld MB free", emmc_f, emmc_t);
-            fb_draw_hd_text(&fb, &FONT_MD, mx + 16, 306, mw - 32, buf, th->ok);
-            snprintf(buf, sizeof(buf), "MicroSD:    %ld / %ld MB free", sd_f, sd_t);
-            fb_draw_hd_text(&fb, &FONT_MD, mx + 16, 340, mw - 32, buf, th->ok);
-            fb_draw_hd_text(&fb, &FONT_SM, mx + 16, 384, mw - 32, "MT6580 Quad Cortex-A7 NEON  |  Linux 3.18.19", th->dim);
+            snprintf(buf, sizeof(buf), "Internal eMMC:   %ld / %ld MB free", emmc_f, emmc_t);
+            fb_draw_hd_text(&fb, &FONT_MD, mx + 16, 356, mw - 32, buf, th->ok);
+            snprintf(buf, sizeof(buf), "MicroSD Card:    %ld / %ld MB free", sd_f, sd_t);
+            fb_draw_hd_text(&fb, &FONT_MD, mx + 16, 392, mw - 32, buf, th->ok);
         }
 
         fb_present(&fb);
@@ -1369,12 +1493,23 @@ int main(void) {
             rail = RAIL_AI;
             cursor = 0;
             focus_main = 0;
+            start_prompt_gen();
             continue;
         }
 
         if (sub == SUB_NONE) {
-            if (b == UI_L1) { rail = (RailTab)((rail + RAIL_COUNT - 1) % RAIL_COUNT); cursor = 0; focus_main = 0; continue; }
-            if (b == UI_R1) { rail = (RailTab)((rail + 1) % RAIL_COUNT); cursor = 0; focus_main = 0; continue; }
+            if (b == UI_L1) {
+                rail = (RailTab)((rail + RAIL_COUNT - 1) % RAIL_COUNT);
+                cursor = 0; focus_main = 0;
+                if (rail == RAIL_AI) start_prompt_gen();
+                continue;
+            }
+            if (b == UI_R1) {
+                rail = (RailTab)((rail + 1) % RAIL_COUNT);
+                cursor = 0; focus_main = 0;
+                if (rail == RAIL_AI) start_prompt_gen();
+                continue;
+            }
         }
 
         if (sub == SUB_AI_OSK) {
@@ -1401,6 +1536,7 @@ int main(void) {
             } else if (b == UI_START && g_custom_prompt[0] != '\0') {
                 sub = SUB_NONE;
                 focus_main = 1;
+                stop_prompt_gen();
                 run_llm_prompt(&fb, g_custom_prompt, cursor, in_fds, in_cnt);
             }
         } else if (sub == SUB_GOL) {
@@ -1422,6 +1558,7 @@ int main(void) {
             (void)b;
         } else if (rail == RAIL_AI) {
             if (b == UI_X) { sub = SUB_AI_OSK; g_custom_prompt[0] = '\0'; }
+            else if (b == UI_Y) { start_prompt_gen(); }
             else if (b == UI_RIGHT) focus_main = 1;
             else if (b == UI_LEFT || b == UI_B) focus_main = 0;
             else if (focus_main) {
@@ -1432,7 +1569,8 @@ int main(void) {
                 else if (b == UI_DOWN) cursor = (cursor + 1) % NUM_PROMPTS;
                 else if (b == UI_A || b == UI_START) {
                     focus_main = 1;
-                    run_llm_prompt(&fb, PRESET_PROMPTS[cursor], cursor, in_fds, in_cnt);
+                    stop_prompt_gen();
+                    run_llm_prompt(&fb, g_home_prompts[cursor], cursor, in_fds, in_cnt);
                 }
             }
         } else if (rail == RAIL_MODELS) {
@@ -1440,7 +1578,12 @@ int main(void) {
             else if (g_model_count > 0) {
                 if (b == UI_UP) cursor = (cursor + g_model_count - 1) % g_model_count;
                 else if (b == UI_DOWN) cursor = (cursor + 1) % g_model_count;
-                else if (b == UI_A || b == UI_START) { g_selected_model = cursor; rail = RAIL_AI; cursor = 0; }
+                else if (b == UI_A || b == UI_START) {
+                    g_selected_model = cursor;
+                    rail = RAIL_AI;
+                    cursor = 0;
+                    start_prompt_gen();
+                }
             }
         } else if (rail == RAIL_FILES) {
             if (b == UI_Y) scan_files();
@@ -1449,7 +1592,7 @@ int main(void) {
                 else if (b == UI_DOWN) { g_file_cursor = (g_file_cursor + 1) % g_file_count; load_file_preview(g_file_cursor); }
             }
         } else if (rail == RAIL_APPS) {
-            if (b == UI_UP || b == UI_DOWN) cursor = 1 - cursor;
+            if (b == UI_LEFT || b == UI_RIGHT || b == UI_UP || b == UI_DOWN) cursor = 1 - cursor;
             else if (b == UI_A || b == UI_START) {
                 if (cursor == 0) {
                     if (gol_population() == 0) { gol_clear(); gol_spawn_gun(2, 2); }
@@ -1461,8 +1604,8 @@ int main(void) {
             }
         } else if (rail == RAIL_SYS) {
             if (b == UI_Y) g_theme_idx = (g_theme_idx + 1) % 3;
-            else if (b == UI_UP) sys_cursor = (sys_cursor + 2) % 3;
-            else if (b == UI_DOWN) sys_cursor = (sys_cursor + 1) % 3;
+            else if (b == UI_LEFT || b == UI_UP) sys_cursor = (sys_cursor + 2) % 3;
+            else if (b == UI_RIGHT || b == UI_DOWN) sys_cursor = (sys_cursor + 1) % 3;
             else if (b == UI_A || b == UI_START) {
                 if (sys_cursor == 0) g_theme_idx = (g_theme_idx + 1) % 3;
                 else if (sys_cursor == 1) { sync(); reboot(RB_AUTOBOOT); }

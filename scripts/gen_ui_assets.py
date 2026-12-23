@@ -75,7 +75,7 @@ def emit_fonts(out_h):
         "typedef struct { uint8_t w, h; int8_t xoff, yoff; uint8_t adv; uint32_t off; } HdGlyph;",
         "typedef struct { int line_h; const HdGlyph *glyphs; const uint8_t *bitmap; } HdFont;",
     ]
-    for path, px, name in ((FONT_MED, 12, "FONT_SM"), (FONT_MED, 15, "FONT_MD"), (FONT_BOLD, 20, "FONT_LG")):
+    for path, px, name in ((FONT_MED, 10, "FONT_XS"), (FONT_MED, 12, "FONT_SM"), (FONT_MED, 15, "FONT_MD"), (FONT_BOLD, 20, "FONT_LG")):
         lines.extend(bake_font_size(path, px, name))
     lines.append("#endif")
     open(out_h, "w").write("\n".join(lines) + "\n")
@@ -133,6 +133,37 @@ def icon_sys(d, s):
     d.ellipse([cx - 10, cy - 10, cx + 10, cy + 10], fill=0)
 
 
+def icon_life(d, s):
+    cells = [(1,0), (2,1), (0,2), (1,2), (2,2)]
+    for cx, cy in cells:
+        x0 = 14 + cx * 22
+        y0 = 14 + cy * 22
+        d.rounded_rectangle([x0, y0, x0 + 16, y0 + 16], radius=4, fill=255)
+
+
+def icon_gamepad(d, s):
+    d.rounded_rectangle([10, 24, 78, 66], radius=18, outline=255, width=6)
+    d.line([(28, 38), (28, 52)], fill=255, width=5)
+    d.line([(21, 45), (35, 45)], fill=255, width=5)
+    d.ellipse([54, 35, 62, 43], fill=255)
+    d.ellipse([62, 45, 70, 53], fill=255)
+
+
+def icon_theme(d, s):
+    d.ellipse([16, 16, 72, 72], outline=255, width=6)
+    d.pieslice([16, 16, 72, 72], 270, 90, fill=255)
+
+
+def icon_reboot(d, s):
+    d.arc([16, 16, 72, 72], 45, 325, fill=255, width=7)
+    d.polygon([(64, 14), (74, 30), (54, 28)], fill=255)
+
+
+def icon_power(d, s):
+    d.arc([16, 18, 72, 74], 305, 235, fill=255, width=7)
+    d.line([(44, 10), (44, 42)], fill=255, width=7)
+
+
 def emit_icons(out_h):
     icons = [
         ("ICON_HOME", icon_home),
@@ -140,6 +171,11 @@ def emit_icons(out_h):
         ("ICON_FILES", icon_files),
         ("ICON_APPS", icon_apps),
         ("ICON_SYS", icon_sys),
+        ("ICON_LIFE", icon_life),
+        ("ICON_GAMEPAD", icon_gamepad),
+        ("ICON_THEME", icon_theme),
+        ("ICON_REBOOT", icon_reboot),
+        ("ICON_POWER", icon_power),
     ]
     lines = ["#ifndef HD_ICONS_H", "#define HD_ICONS_H", "#include <stdint.h>", "#define HD_ICON_SZ 22"]
     for name, fn in icons:
@@ -150,6 +186,8 @@ def emit_icons(out_h):
             lines.append(f"  {chunk},")
         lines.append("};")
     lines.append("static const uint8_t *HD_RAIL_ICONS[5] = { ICON_HOME, ICON_MODEL, ICON_FILES, ICON_APPS, ICON_SYS };")
+    lines.append("static const uint8_t *HD_APP_ICONS[2] = { ICON_LIFE, ICON_GAMEPAD };")
+    lines.append("static const uint8_t *HD_SYS_ICONS[3] = { ICON_THEME, ICON_REBOOT, ICON_POWER };")
     lines.append("#endif")
     open(out_h, "w").write("\n".join(lines) + "\n")
 

@@ -40,6 +40,11 @@ docker run --rm --platform=linux/arm/v7 \
       /work/ui/pocket_ui.c -lm -o /work/build/pocket-ui
     strip /work/build/pocket-ui
 
+    gcc -O3 -march=armv7-a -mtune=cortex-a7 -mfpu=neon-vfpv4 -mfloat-abi=hard \
+      -ffast-math -funroll-loops -static -pthread \
+      /work/engine/rp2_llm.c -lm -o /work/build/rp2-llm
+    strip /work/build/rp2-llm
+
     echo "--- [3/4] Building initramfs.cpio.gz ---"
     rm -rf /work/build/initramfs_root/*
     mkdir -p /work/build/initramfs_root/bin /work/build/initramfs_root/proc \
@@ -90,6 +95,7 @@ EOF
       chmod 755 /work/build/staging/usr/bin/adbd
     fi
     cp /work/build/pocket-ui /work/build/staging/usr/bin/pocket-ui
+    cp /work/build/rp2-llm /work/build/staging/usr/bin/rp2-llm
     cp /work/build/llama-cli /work/build/staging/usr/bin/llama-cli
     echo "rp2os" > /work/build/staging/etc/hostname
 
