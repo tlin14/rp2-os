@@ -1733,6 +1733,49 @@ static void draw_thinking_dots(Framebuffer *fb, int x, int y, int frame, const u
     }
 }
 
+static int net_link_state(void) {
+    static time_t last_chk = 0;
+    static int cached = 0;
+    time_t now = time(NULL);
+    if (now - last_chk < 2) return cached;
+    last_chk = now;
+    cached = 0;
+    FILE *f = fopen("/proc/net/route", "r");
+    if (!f) return 0;
+    char line[256];
+    while (fgets(line, sizeof(line), f)) {
+        char iface[32];
+        unsigned int dest = 1, flags = 0;
+        if (sscanf(line, "%31s %x %*x %x", iface, &dest, &flags) == 3) {
+            if (dest == 0 && (flags & 1)) {
+                if (strncmp(iface, "wlan", 4) == 0) { cached = 1; break; }
+                if (strncmp(iface, "eth", 3) == 0) { cached = 2; break; }
+            }
+        }
+    }
+    fclose(f);
+    return cached;
+}
+
+static void draw_footer_wifi_icon(Framebuffer *fb, int cx, int by, int online, const uint8_t col[3], const uint8_t slash_col[3]) {
+    fb_fill_circle(fb, cx, by, 1, col);
+    for (int r = 4; r <= 10; r += 3) {
+        for (int a = -48; a <= 48; a += 6) {
+            float rad = (float)a * 3.14159265f / 180.0f;
+            int px = cx + (int)roundf(sinf(rad) * (float)r);
+            int py = by - (int)roundf(cosf(rad) * (float)r);
+            fb_blend_pixel(fb, px, py, col[0], col[1], col[2], 235);
+            fb_blend_pixel(fb, px, py - 1, col[0], col[1], col[2], 140);
+        }
+    }
+    if (!online) {
+        for (int i = -6; i <= 6; i++) {
+            fb_blend_pixel(fb, cx + i, by - 5 + i, slash_col[0], slash_col[1], slash_col[2], 255);
+            fb_blend_pixel(fb, cx + i + 1, by - 5 + i, slash_col[0], slash_col[1], slash_col[2], 200);
+        }
+    }
+}
+
 static void draw_ide_chrome(Framebuffer *fb, RailTab active_rail,
                             const char *footer_hint, int focus_main, int show_sidebar) {
     const Theme *th = &THEMES[g_theme_idx];
@@ -1791,13 +1834,24 @@ static void draw_ide_chrome(Framebuffer *fb, RailTab active_rail,
     fb_fill_rect_rgb(fb, 0, 458, fb->width, 22, th->status_bg);
     fb_fill_rect_rgb(fb, 0, 458, fb->width, 1, th->border);
     int sy = 458 + (22 - FONT_XS.line_h) / 2 + 1;
-    fb_draw_hd_text(fb, &FONT_XS, 12, sy, 500, footer_hint, th->text);
     long free_mb = 0, total_mb = 1000;
     read_mem_mb(&free_mb, &total_mb);
     char mem[24];
     snprintf(mem, sizeof(mem), "RAM %ld MB", free_mb);
     int mw = hd_text_width(&FONT_XS, mem);
-    fb_draw_hd_text(fb, &FONT_XS, fb->width - mw - 12, sy, 120, mem, th->accent2);
+    int mem_x = fb->width - mw - 12;
+    fb_draw_hd_text(fb, &FONT_XS, mem_x, sy, 120, mem, th->accent2);
+    fb_fill_rect_rgb(fb, mem_x - 10, 463, 1, 12, th->border);
+
+    int net = net_link_state();
+    const char *wlbl = (net == 1) ? "Wi-Fi" : (net == 2 ? "ETH" : "Off");
+    int ww = hd_text_width(&FONT_XS, wlbl);
+    int wlbl_x = mem_x - 18 - ww;
+    fb_draw_hd_text(fb, &FONT_XS, wlbl_x, sy, 48, wlbl, net ? th->ok : th->dim);
+    draw_footer_wifi_icon(fb, wlbl_x - 11, 474, net > 0, net ? th->ok : th->dim, th->warn);
+
+    int hint_max = wlbl_x - 32;
+    if (hint_max > 80) fb_draw_hd_text(fb, &FONT_XS, 12, sy, hint_max, footer_hint, th->text);
 }
 
 static void draw_agent_pane(Framebuffer *fb, int cursor, int focus_main) {
