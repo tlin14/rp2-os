@@ -1030,12 +1030,12 @@ static void draw_ide_chrome(Framebuffer *fb, RailTab active_rail, const char *ta
 
     fb_fill_rrect(fb, 550, 7, 78, 24, 10, th->card);
     fb_draw_rrect(fb, 550, 7, 78, 24, 10, th->border);
-    if (g_is_thinking || g_pgen_fd >= 0) {
+    if (g_is_thinking) {
         draw_thinking_dots(fb, 558, 13, g_think_frame, th->accent, th->border);
         fb_draw_hd_text(fb, &FONT_SM, 576, 12, 48, "Think", th->accent2);
     } else {
         fb_fill_circle(fb, 564, 19, 4, th->ok);
-        fb_draw_hd_text(fb, &FONT_SM, 575, 12, 48, "Ready", th->ok);
+        fb_draw_hd_text(fb, &FONT_SM, 575, 12, 48, "Online", th->ok);
     }
 
     fb_fill_rect_rgb(fb, 0, 38, 48, 420, th->rail);
