@@ -66,6 +66,10 @@ if [ -x /usr/bin/rp2-wmt-init ] && [ -e /dev/wmtdetect ]; then
   /usr/bin/rp2-wmt-init >/dev/null 2>&1 || true
 fi
 
+if [ -x /usr/bin/rp2-audio ]; then
+  /usr/bin/rp2-audio init >/dev/null 2>&1 &
+fi
+
 if [ -x /usr/bin/rp2-wifi ]; then
   /usr/bin/rp2-wifi init >/dev/null 2>&1 &
 fi

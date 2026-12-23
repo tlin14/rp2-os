@@ -177,20 +177,21 @@ typedef struct {
 static YtVideo g_yt[MAX_YT];
 static int g_yt_count = 0;
 static int g_yt_cursor = 0;
-static char g_yt_query[96] = "retroid pocket 2";
+static char g_yt_query[96] = "trending today";
 static char g_yt_status[96] = "Press Y to load videos";
 static const char *YT_PRESETS[8] = {
+    "trending today",
+    "popular today",
     "retroid pocket 2",
     "nature wildlife",
     "retro gaming",
     "space nasa",
     "lofi hip hop",
-    "funny cats",
-    "linux handheld",
     "local ai llm"
 };
 #define YT_PRESET_COUNT 8
 static int g_yt_preset_idx = 0;
+static int g_audio_vol = 9;
 
 static const char *RAIL_TITLES[RAIL_COUNT] = { "Home", "Models", "Files", "Apps", "System" };
 
@@ -1499,8 +1500,18 @@ static int extract_url_after(const char *pos, char *dst, size_t dst_sz) {
     return (i > 16 && strncmp(dst, "https://", 8) == 0);
 }
 
-static int yt_resolve_stream_url(const char *video_id, char *out_url, size_t out_sz) {
-    out_url[0] = '\0';
+static void set_system_vol(int vol) {
+    if (vol < 0) vol = 0;
+    if (vol > 15) vol = 15;
+    g_audio_vol = vol;
+    char cmd[64];
+    snprintf(cmd, sizeof(cmd), "/usr/bin/rp2-audio vol %d >/dev/null 2>&1 &", vol);
+    (void)system(cmd);
+}
+
+static int yt_resolve_stream_urls(const char *video_id, char *vid_url, size_t vid_sz, char *aud_url, size_t aud_sz) {
+    vid_url[0] = '\0';
+    aud_url[0] = '\0';
     char cmd[1024];
     snprintf(cmd, sizeof(cmd),
              "/usr/bin/curl -fsSL --max-time 12 -X POST -H 'Content-Type: application/json' "
@@ -1535,15 +1546,26 @@ static int yt_resolve_stream_url(const char *video_id, char *out_url, size_t out
         "\"itag\":160,"
     };
     int found = 0;
+    int is_muxed = 0;
     for (size_t k = 0; k < sizeof(PREF_ITAGS) / sizeof(PREF_ITAGS[0]) && !found; k++) {
         const char *p = strstr(json, PREF_ITAGS[k]);
-        if (p && extract_url_after(p, out_url, out_sz)) found = 1;
+        if (p && extract_url_after(p, vid_url, vid_sz)) {
+            found = 1;
+            if (k == 0) is_muxed = 1;
+        }
     }
     if (!found) {
         const char *p = json;
         while ((p = strstr(p, "\"url\":\"https://")) != NULL) {
-            if (extract_url_after(p, out_url, out_sz)) { found = 1; break; }
+            if (extract_url_after(p, vid_url, vid_sz)) { found = 1; break; }
             p += 15;
+        }
+    }
+    if (found && !is_muxed) {
+        static const char *AUD_ITAGS[] = { "\"itag\":140,", "\"itag\":139," };
+        for (size_t k = 0; k < 2; k++) {
+            const char *p = strstr(json, AUD_ITAGS[k]);
+            if (p && extract_url_after(p, aud_url, aud_sz)) break;
         }
     }
     free(json);
@@ -1561,150 +1583,219 @@ static int yt_play_video(Framebuffer *fb, int in_fds[MAX_EVENTS], int in_cnt, co
     fb_draw_hd_text(fb, &FONT_SM, 32, 214, fb->width - 64, v->channel, th->accent2);
     fb_draw_hd_text(fb, &FONT_SM, 56, 254, fb->width - 88, "Resolving YouTube stream...", th->dim);
     draw_thinking_dots(fb, 32, 256, 0, th->accent, th->border);
-    fb_draw_hd_text(fb, &FONT_XS, 32, fb->height - 32, fb->width - 64, "B: Cancel   |   R1 / START: Random Video", th->dim);
+    fb_draw_hd_text(fb, &FONT_XS, 32, fb->height - 32, fb->width - 64, "B: Cancel   |   L2 / R2: Prev / Next Video", th->dim);
     fb_present(fb);
 
-    char url[4096];
-    if (!yt_resolve_stream_url(v->id, url, sizeof(url))) {
+    char vid_url[4096];
+    char aud_url[4096];
+    if (!yt_resolve_stream_urls(v->id, vid_url, sizeof(vid_url), aud_url, sizeof(aud_url))) {
         fb_fill_rect_rgb(fb, 0, 0, fb->width, fb->height, black);
         fb_draw_hd_text(fb, &FONT_MD, 32, 190, fb->width - 64, "Could not resolve stream", th->warn);
         fb_draw_hd_text(fb, &FONT_SM, 32, 224, fb->width - 64, v->title, white);
-        fb_draw_hd_text(fb, &FONT_XS, 32, 260, fb->width - 64, "Press B to go back or R1/START for another random video.", th->dim);
+        fb_draw_hd_text(fb, &FONT_XS, 32, 260, fb->width - 64, "Press B to go back or L2 / R2 for Prev / Next video.", th->dim);
         fb_present(fb);
         for (int wait = 0; wait < 120; wait++) {
             UiButton b = poll_button(in_fds, in_cnt);
             if (b == UI_B || b == UI_HOME) return 0;
-            if (b == UI_R1 || b == UI_START) return 1;
+            if (b == UI_L2) return -1;
+            if (b == UI_R2) return 1;
             usleep(25000);
         }
         return 0;
     }
 
-    int pipefd[2];
-    if (pipe(pipefd) != 0) return 0;
-
-    pid_t pid = fork();
-    if (pid == 0) {
+    pid_t fpid = fork();
+    if (fpid == 0) {
         setpgid(0, 0);
-        close(pipefd[0]);
-        dup2(pipefd[1], STDOUT_FILENO);
-        close(pipefd[1]);
         int devnull = open("/dev/null", O_WRONLY);
-        if (devnull >= 0) { dup2(devnull, STDERR_FILENO); close(devnull); }
-        execl("/usr/bin/rp2-yt-play", "rp2-yt-play", url, (char *)NULL);
+        if (devnull >= 0) { dup2(devnull, STDOUT_FILENO); dup2(devnull, STDERR_FILENO); close(devnull); }
+        execl("/usr/bin/rp2-yt-play", "rp2-yt-play", "fetch", vid_url, aud_url, (char *)NULL);
         _exit(127);
     }
-    close(pipefd[1]);
-    if (pid < 0) { close(pipefd[0]); return 0; }
+    if (fpid < 0) return 0;
 
-    int flags = fcntl(pipefd[0], F_GETFL, 0);
-    fcntl(pipefd[0], F_SETFL, flags | O_NONBLOCK);
+    int fspin = 0;
+    int fst = 0;
+    while (1) {
+        pid_t w = waitpid(fpid, &fst, WNOHANG);
+        if (w == fpid) break;
+        UiButton b = poll_button_nowait(in_fds, in_cnt);
+        if (b == UI_B || b == UI_HOME || b == UI_SELECT) {
+            kill(-fpid, SIGTERM); usleep(40000); kill(-fpid, SIGKILL); waitpid(fpid, NULL, 0);
+            return 0;
+        }
+        if (b == UI_L2 || b == UI_R2) {
+            kill(-fpid, SIGTERM); usleep(40000); kill(-fpid, SIGKILL); waitpid(fpid, NULL, 0);
+            return (b == UI_L2) ? -1 : 1;
+        }
+        if ((fspin % 4) == 0) {
+            fb_fill_rect_rgb(fb, 0, 0, fb->width, fb->height, black);
+            fb_draw_hd_text(fb, &FONT_MD, 32, 180, fb->width - 64, v->title, white);
+            fb_draw_hd_text(fb, &FONT_SM, 32, 214, fb->width - 64, v->channel, th->accent2);
+            fb_draw_hd_text(fb, &FONT_SM, 56, 254, fb->width - 88, "Buffering video & audio...", th->accent2);
+            draw_thinking_dots(fb, 32, 256, fspin / 4, th->accent, th->border);
+            fb_draw_hd_text(fb, &FONT_XS, 32, fb->height - 32, fb->width - 64, "B: Cancel   |   L2 / R2: Prev / Next Video", th->dim);
+            fb_present(fb);
+        }
+        fspin++;
+        usleep(25000);
+    }
 
     const size_t frame_bytes = (size_t)fb->width * (size_t)fb->height * 4;
     uint8_t *frame_buf = malloc(frame_bytes);
-    if (!frame_buf) {
-        kill(pid, SIGTERM);
-        waitpid(pid, NULL, 0);
-        close(pipefd[0]);
-        return 0;
-    }
+    if (!frame_buf) return 0;
 
-    size_t got = 0;
-    int frames = 0;
-    int show_hud = 60;
-    int spin = 0;
-    int next_random = 0;
-    int running = 1;
-    struct timespec last_ft;
-    clock_gettime(CLOCK_MONOTONIC, &last_ft);
+    int seek_sec = 0;
+    int action = 0;
+    int playing_video = 1;
 
-    while (running) {
-        UiButton b = poll_button_nowait(in_fds, in_cnt);
-        if (b == UI_B || b == UI_HOME || b == UI_SELECT) { running = 0; break; }
-        if (b == UI_R1 || b == UI_START) { next_random = 1; running = 0; break; }
-        if (b == UI_A || b == UI_X) show_hud = (show_hud > 0) ? 0 : 75;
+    while (playing_video) {
+        int pipefd[2];
+        if (pipe(pipefd) != 0) break;
 
-        for (int tries = 0; tries < 64; tries++) {
-            ssize_t n = read(pipefd[0], frame_buf + got, frame_bytes - got);
-            if (n > 0) {
-                got += (size_t)n;
-                if (got >= frame_bytes) break;
-            } else if (n == 0) {
-                running = 0;
-                break;
-            } else {
-                if (errno == EAGAIN || errno == EWOULDBLOCK) break;
+        char seek_str[16];
+        snprintf(seek_str, sizeof(seek_str), "%d", seek_sec);
+
+        pid_t pid = fork();
+        if (pid == 0) {
+            setpgid(0, 0);
+            close(pipefd[0]);
+            dup2(pipefd[1], STDOUT_FILENO);
+            close(pipefd[1]);
+            int devnull = open("/dev/null", O_WRONLY);
+            if (devnull >= 0) { dup2(devnull, STDERR_FILENO); close(devnull); }
+            execl("/usr/bin/rp2-yt-play", "rp2-yt-play", "play", seek_str, (char *)NULL);
+            _exit(127);
+        }
+        close(pipefd[1]);
+        if (pid < 0) { close(pipefd[0]); break; }
+
+        int flags = fcntl(pipefd[0], F_GETFL, 0);
+        fcntl(pipefd[0], F_SETFL, flags | O_NONBLOCK);
+
+        size_t got = 0;
+        int frames = 0;
+        int show_hud = 72;
+        int do_seek = 0;
+        int running = 1;
+        struct timespec last_ft;
+        clock_gettime(CLOCK_MONOTONIC, &last_ft);
+
+        while (running) {
+            UiButton b = poll_button_nowait(in_fds, in_cnt);
+            if (b == UI_B || b == UI_HOME || b == UI_SELECT) { action = 0; running = 0; playing_video = 0; break; }
+            if (b == UI_L2) { action = -1; running = 0; playing_video = 0; break; }
+            if (b == UI_R2) { action = 1; running = 0; playing_video = 0; break; }
+            if (b == UI_L1 || b == UI_LEFT) {
+                int cur = seek_sec + frames / 24;
+                seek_sec = (cur > 10) ? (cur - 10) : 0;
+                do_seek = 1;
                 running = 0;
                 break;
             }
-        }
+            if (b == UI_R1 || b == UI_RIGHT) {
+                seek_sec = seek_sec + frames / 24 + 10;
+                do_seek = 1;
+                running = 0;
+                break;
+            }
+            if (b == UI_VOL_UP) { set_system_vol(g_audio_vol + 2); show_hud = 60; }
+            if (b == UI_VOL_DOWN) { set_system_vol(g_audio_vol - 2); show_hud = 60; }
+            if (b == UI_A || b == UI_X) show_hud = (show_hud > 0) ? 0 : 72;
 
-        if (got >= frame_bytes) {
-            got = 0;
-            frames++;
-            if (fb->bpp == 32 && fb->mem) {
-                if (fb->ro == 0 && fb->go == 8 && fb->bo == 16) {
-                    for (int y = 0; y < fb->height; y++) {
-                        memcpy(fb->mem + (size_t)(y + fb->y_off) * (size_t)fb->line_len,
-                               frame_buf + (size_t)y * (size_t)fb->width * 4,
-                               (size_t)fb->width * 4);
-                    }
+            for (int tries = 0; tries < 64; tries++) {
+                ssize_t n = read(pipefd[0], frame_buf + got, frame_bytes - got);
+                if (n > 0) {
+                    got += (size_t)n;
+                    if (got >= frame_bytes) break;
+                } else if (n == 0) {
+                    running = 0;
+                    playing_video = 0;
+                    break;
                 } else {
-                    for (int y = 0; y < fb->height; y++) {
-                        uint32_t *dst = (uint32_t *)(fb->mem + (size_t)(y + fb->y_off) * (size_t)fb->line_len);
-                        const uint8_t *src = frame_buf + (size_t)y * (size_t)fb->width * 4;
-                        for (int x = 0; x < fb->width; x++) {
-                            uint32_t r = src[x * 4 + 0];
-                            uint32_t g = src[x * 4 + 1];
-                            uint32_t bl = src[x * 4 + 2];
-                            dst[x] = (r << fb->ro) | (g << fb->go) | (bl << fb->bo) | (0xFFu << fb->ao);
+                    if (errno == EAGAIN || errno == EWOULDBLOCK) break;
+                    running = 0;
+                    playing_video = 0;
+                    break;
+                }
+            }
+
+            if (got >= frame_bytes) {
+                got = 0;
+                frames++;
+                if (fb->bpp == 32 && fb->mem) {
+                    if (fb->ro == 0 && fb->go == 8 && fb->bo == 16) {
+                        for (int y = 0; y < fb->height; y++) {
+                            memcpy(fb->mem + (size_t)(y + fb->y_off) * (size_t)fb->line_len,
+                                   frame_buf + (size_t)y * (size_t)fb->width * 4,
+                                   (size_t)fb->width * 4);
+                        }
+                    } else {
+                        for (int y = 0; y < fb->height; y++) {
+                            uint32_t *dst = (uint32_t *)(fb->mem + (size_t)(y + fb->y_off) * (size_t)fb->line_len);
+                            const uint8_t *src = frame_buf + (size_t)y * (size_t)fb->width * 4;
+                            for (int x = 0; x < fb->width; x++) {
+                                uint32_t r = src[x * 4 + 0];
+                                uint32_t g = src[x * 4 + 1];
+                                uint32_t bl = src[x * 4 + 2];
+                                dst[x] = (r << fb->ro) | (g << fb->go) | (bl << fb->bo) | (0xFFu << fb->ao);
+                            }
                         }
                     }
                 }
-            }
-            if (show_hud > 0) {
-                show_hud--;
-                fb_fill_rect_rgb(fb, 0, fb->height - 34, fb->width, 34, hud_bg);
-                fb_draw_hd_text(fb, &FONT_SM, 12, fb->height - 26, fb->width - 240, v->title, white);
-                fb_draw_hd_text(fb, &FONT_XS, fb->width - 220, fb->height - 23, 210, "B: Stop  |  R1: Random  |  A: HUD", th->accent2);
-            }
-            fb_present(fb);
-            while (running) {
-                UiButton pb = poll_button_nowait(in_fds, in_cnt);
-                if (pb == UI_B || pb == UI_HOME || pb == UI_SELECT) { running = 0; break; }
-                if (pb == UI_R1 || pb == UI_START) { next_random = 1; running = 0; break; }
-                if (pb == UI_A || pb == UI_X) show_hud = (show_hud > 0) ? 0 : 75;
-                struct timespec now_ft;
-                clock_gettime(CLOCK_MONOTONIC, &now_ft);
-                long el_us = (now_ft.tv_sec - last_ft.tv_sec) * 1000000L + (now_ft.tv_nsec - last_ft.tv_nsec) / 1000L;
-                if (el_us >= 41000L) break;
-                usleep(4000);
-            }
-            clock_gettime(CLOCK_MONOTONIC, &last_ft);
-        } else if (frames == 0) {
-            if ((spin % 8) == 0) {
-                fb_fill_rect_rgb(fb, 0, 0, fb->width, fb->height, black);
-                fb_draw_hd_text(fb, &FONT_MD, 32, 180, fb->width - 64, v->title, white);
-                fb_draw_hd_text(fb, &FONT_SM, 32, 214, fb->width - 64, v->channel, th->accent2);
-                fb_draw_hd_text(fb, &FONT_SM, 56, 254, fb->width - 88, "Buffering video stream...", th->accent2);
-                draw_thinking_dots(fb, 32, 256, spin / 8, th->accent, th->border);
-                fb_draw_hd_text(fb, &FONT_XS, 32, fb->height - 32, fb->width - 64, "B: Stop   |   R1 / START: Random Video", th->dim);
+                if (show_hud > 0) {
+                    show_hud--;
+                    int cur_s = seek_sec + frames / 24;
+                    char hud_l[96];
+                    snprintf(hud_l, sizeof(hud_l), "%02d:%02d  Vol %d  |  %s", cur_s / 60, cur_s % 60, g_audio_vol, v->title);
+                    fb_fill_rect_rgb(fb, 0, fb->height - 34, fb->width, 34, hud_bg);
+                    fb_draw_hd_text(fb, &FONT_SM, 12, fb->height - 26, fb->width - 270, hud_l, white);
+                    fb_draw_hd_text(fb, &FONT_XS, fb->width - 252, fb->height - 23, 242, "L1/R1: Seek  L2/R2: Video  B: Stop", th->accent2);
+                }
                 fb_present(fb);
+                while (running) {
+                    UiButton pb = poll_button_nowait(in_fds, in_cnt);
+                    if (pb == UI_B || pb == UI_HOME || pb == UI_SELECT) { action = 0; running = 0; playing_video = 0; break; }
+                    if (pb == UI_L2) { action = -1; running = 0; playing_video = 0; break; }
+                    if (pb == UI_R2) { action = 1; running = 0; playing_video = 0; break; }
+                    if (pb == UI_L1 || pb == UI_LEFT) {
+                        int cur = seek_sec + frames / 24;
+                        seek_sec = (cur > 10) ? (cur - 10) : 0;
+                        do_seek = 1;
+                        running = 0;
+                        break;
+                    }
+                    if (pb == UI_R1 || pb == UI_RIGHT) {
+                        seek_sec = seek_sec + frames / 24 + 10;
+                        do_seek = 1;
+                        running = 0;
+                        break;
+                    }
+                    if (pb == UI_VOL_UP) { set_system_vol(g_audio_vol + 2); show_hud = 60; }
+                    if (pb == UI_VOL_DOWN) { set_system_vol(g_audio_vol - 2); show_hud = 60; }
+                    if (pb == UI_A || pb == UI_X) show_hud = (show_hud > 0) ? 0 : 72;
+                    struct timespec now_ft;
+                    clock_gettime(CLOCK_MONOTONIC, &now_ft);
+                    long el_us = (now_ft.tv_sec - last_ft.tv_sec) * 1000000L + (now_ft.tv_nsec - last_ft.tv_nsec) / 1000L;
+                    if (el_us >= 41000L) break;
+                    usleep(4000);
+                }
+                clock_gettime(CLOCK_MONOTONIC, &last_ft);
+            } else {
+                usleep(1000);
             }
-            spin++;
-            usleep(12000);
-        } else {
-            usleep(1000);
         }
+
+        close(pipefd[0]);
+        kill(-pid, SIGTERM);
+        usleep(40000);
+        kill(-pid, SIGKILL);
+        waitpid(pid, NULL, 0);
+        if (!do_seek) break;
     }
 
     free(frame_buf);
-    close(pipefd[0]);
-    kill(-pid, SIGTERM);
-    usleep(50000);
-    kill(-pid, SIGKILL);
-    waitpid(pid, NULL, 0);
-    return next_random;
+    return action;
 }
 
 static void read_mem_mb(long *free_mb, long *total_mb) {
@@ -2359,7 +2450,7 @@ int main(void) {
                 }
             }
         } else if (sub == SUB_YOUTUBE) {
-            draw_ide_chrome(&fb, RAIL_APPS, "A: Play   START: Random   X: Search   L2/R2: Topic   B: Back", 1, 0);
+            draw_ide_chrome(&fb, RAIL_APPS, "A: Play   X: Search   L2/R2: Topic   Y: Reload   B: Back", 1, 0);
             int mx = 58, mw = fb.width - 70;
             fb_fill_rrect(&fb, mx, 48, mw, 38, 10, th->card);
             fb_draw_rrect(&fb, mx, 48, mw, 38, 10, th->accent);
@@ -2415,7 +2506,7 @@ int main(void) {
                 fb_draw_hd_text(&fb, &FONT_SM, rx + 14, 368, rw - 28, line, th->ok);
                 snprintf(line, sizeof(line), "https://youtu.be/%s", v->id);
                 fb_draw_hd_text(&fb, &FONT_XS, rx + 14, 394, rw - 28, line, th->dim);
-                fb_draw_hd_text(&fb, &FONT_XS, rx + 14, 420, rw - 28, "A: Play   |   START: Random   |   X: Search", th->accent2);
+                fb_draw_hd_text(&fb, &FONT_XS, rx + 14, 420, rw - 28, "A: Play   |   L1/R1: Seek   |   L2/R2: Prev/Next", th->accent2);
             } else {
                 fb_draw_hd_text(&fb, &FONT_MD, rx + 18, 130, rw - 36, "YouTube Browser", th->accent);
                 fb_draw_hd_wrapped(&fb, &FONT_SM, rx + 18, 166, rw - 36, 360, "Connect to Wi-Fi in System -> Wi-Fi (or use QEMU Ethernet), then press Y to load videos or X to search.", th->dim, 0);
@@ -2712,17 +2803,6 @@ int main(void) {
             } else if (b == UI_R2) {
                 g_yt_preset_idx = (g_yt_preset_idx + 1) % YT_PRESET_COUNT;
                 yt_search(&fb, in_fds, in_cnt, YT_PRESETS[g_yt_preset_idx]);
-            } else if (b == UI_START || b == UI_R1) {
-                if (g_yt_count == 0) {
-                    g_yt_preset_idx = rand() % YT_PRESET_COUNT;
-                    yt_search(&fb, in_fds, in_cnt, YT_PRESETS[g_yt_preset_idx]);
-                }
-                while (g_yt_count > 0) {
-                    int idx = rand() % g_yt_count;
-                    if (g_yt_count > 1 && idx == g_yt_cursor) idx = (idx + 1) % g_yt_count;
-                    g_yt_cursor = idx;
-                    if (!yt_play_video(&fb, in_fds, in_cnt, &g_yt[g_yt_cursor])) break;
-                }
             } else if (g_yt_count > 0) {
                 if (b == UI_UP) {
                     g_yt_cursor = (g_yt_cursor + g_yt_count - 1) % g_yt_count;
@@ -2730,11 +2810,13 @@ int main(void) {
                 } else if (b == UI_DOWN) {
                     g_yt_cursor = (g_yt_cursor + 1) % g_yt_count;
                     yt_load_thumb(g_yt[g_yt_cursor].id);
-                } else if (b == UI_A) {
-                    while (yt_play_video(&fb, in_fds, in_cnt, &g_yt[g_yt_cursor])) {
-                        int idx = rand() % g_yt_count;
-                        if (g_yt_count > 1 && idx == g_yt_cursor) idx = (idx + 1) % g_yt_count;
-                        g_yt_cursor = idx;
+                } else if (b == UI_A || b == UI_START) {
+                    while (1) {
+                        int act = yt_play_video(&fb, in_fds, in_cnt, &g_yt[g_yt_cursor]);
+                        if (act == 0) break;
+                        if (act < 0) g_yt_cursor = (g_yt_cursor + g_yt_count - 1) % g_yt_count;
+                        else g_yt_cursor = (g_yt_cursor + 1) % g_yt_count;
+                        yt_load_thumb(g_yt[g_yt_cursor].id);
                     }
                 }
             }

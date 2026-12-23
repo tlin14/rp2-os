@@ -41,9 +41,9 @@ docker run --rm --platform=linux/arm/v7 \
       --enable-decoder=h264,vp9,mjpeg,aac \
       --enable-parser=h264,aac \
       --enable-bsf=h264_mp4toannexb \
-      --enable-muxer=rawvideo \
-      --enable-encoder=rawvideo \
-      --enable-filter=scale,pad,fps,format \
+      --enable-muxer=rawvideo,pcm_s16le \
+      --enable-encoder=rawvideo,pcm_s16le \
+      --enable-filter=scale,pad,fps,format,aresample \
       --extra-cflags="-mcpu=cortex-a7 -mfpu=neon-vfpv4 -mfloat-abi=hard -O3"
     make -j"$(nproc)" ffmpeg
     cp ffmpeg /work/build/ffmpeg

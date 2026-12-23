@@ -62,10 +62,11 @@ docker run --rm --platform=linux/arm/v7 \
 
     echo "--- [4/4] Building rootfs.ext4 (64 MB minimal Linux OS image) ---"
     rm -rf /work/build/staging/*
-    apk add --no-cache wpa_supplicant curl ca-certificates-bundle iw >/dev/null 2>&1 || true
+    apk add --no-cache wpa_supplicant curl ca-certificates-bundle iw alsa-utils >/dev/null 2>&1 || true
 
     mkdir -p /work/build/staging/bin /work/build/staging/sbin \
              /work/build/staging/usr/bin /work/build/staging/usr/lib \
+             /work/build/staging/usr/share/alsa \
              /work/build/staging/lib /work/build/staging/system/bin \
              /work/build/staging/system/etc /work/build/staging/etc/firmware \
              /work/build/staging/etc/udhcpc /work/build/staging/etc/ssl/certs \
@@ -84,7 +85,7 @@ docker run --rm --platform=linux/arm/v7 \
     ln -sf /bin/sh /work/build/staging/system/bin/sh
 
     cp /lib/ld-musl-armhf.so.1 /work/build/staging/lib/
-    for bin in /usr/bin/curl /sbin/wpa_supplicant /usr/sbin/iw; do
+    for bin in /usr/bin/curl /sbin/wpa_supplicant /usr/sbin/iw /usr/bin/aplay /usr/bin/amixer; do
       if [ -x "$bin" ]; then
         cp "$bin" /work/build/staging/usr/bin/
         for lib in $(ldd "$bin" 2>/dev/null | grep -o "/[^ ]*"); do
@@ -92,6 +93,7 @@ docker run --rm --platform=linux/arm/v7 \
         done
       fi
     done
+    cp /usr/share/alsa/alsa.conf /work/build/staging/usr/share/alsa/alsa.conf 2>/dev/null || true
     cp /etc/ssl/certs/ca-certificates.crt /work/build/staging/etc/ssl/certs/ 2>/dev/null || true
     ln -sf certs/ca-certificates.crt /work/build/staging/etc/ssl/cert.pem
     cp /work/os/etc/firmware/* /work/build/staging/etc/firmware/ 2>/dev/null || true
@@ -103,6 +105,8 @@ docker run --rm --platform=linux/arm/v7 \
     chmod 755 /work/build/staging/usr/bin/rp2-wifi
     cp /work/os/usr/bin/rp2-yt-play /work/build/staging/usr/bin/rp2-yt-play
     chmod 755 /work/build/staging/usr/bin/rp2-yt-play
+    cp /work/os/usr/bin/rp2-audio /work/build/staging/usr/bin/rp2-audio
+    chmod 755 /work/build/staging/usr/bin/rp2-audio
 
     # Build tiny setuid-root helper so adb shell (uid 2000) can write to /mnt/sd and reboot
     cat <<'EOF' > /tmp/rp2_su.c

@@ -1,17 +1,47 @@
 #!/bin/sh
-URL="$1"
-[ -n "$URL" ] || exit 1
+MODE="$1"
 UA="com.google.ios.youtube/20.10.4 (iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X;)"
 
-(
+fetch_chunks() {
+  URL="$1"
+  OUT="$2"
+  rm -f "$OUT"
   off=0
   chunk=524288
   while true; do
     end=$((off + chunk - 1))
-    /usr/bin/curl -fsSL --max-time 15 -r "${off}-${end}" -A "$UA" "$URL" 2>/dev/null || break
+    /usr/bin/curl -fsSL --max-time 12 -r "${off}-${end}" -A "$UA" "$URL" >> "$OUT" 2>/dev/null || break
     off=$((off + chunk))
   done
-) | exec /usr/bin/ffmpeg -nostdin -loglevel quiet \
-  -threads 4 -i pipe:0 -an \
-  -vf "scale=640:480:force_original_aspect_ratio=decrease:flags=fast_bilinear,pad=640:480:(ow-iw)/2:(oh-ih)/2,fps=24" \
-  -pix_fmt rgba -f rawvideo pipe:1
+}
+
+case "$MODE" in
+  fetch)
+    VID_URL="$2"
+    AUD_URL="$3"
+    rm -f /tmp/yt_vid.mp4 /tmp/yt_aud.m4a
+    if [ -n "$AUD_URL" ]; then
+      fetch_chunks "$AUD_URL" /tmp/yt_aud.m4a &
+      APID=$!
+      fetch_chunks "$VID_URL" /tmp/yt_vid.mp4
+      wait "$APID" 2>/dev/null || true
+    else
+      fetch_chunks "$VID_URL" /tmp/yt_vid.mp4
+    fi
+    ;;
+  play)
+    SEEK="${2:-0}"
+    AUD_SRC="/tmp/yt_aud.m4a"
+    [ -s "$AUD_SRC" ] || AUD_SRC="/tmp/yt_vid.mp4"
+    if [ -e /dev/snd/pcmC0D0p ] && [ -x /usr/bin/aplay ] && [ -s "$AUD_SRC" ]; then
+      (
+        /usr/bin/ffmpeg -nostdin -loglevel quiet -ss "$SEEK" -i "$AUD_SRC" -vn -ac 2 -ar 44100 -f s16le pipe:1 \
+          | /usr/bin/aplay -q -D hw:0,0 -f S16_LE -r 44100 -c 2 -t raw 2>/dev/null
+      ) &
+    fi
+    exec /usr/bin/ffmpeg -nostdin -loglevel quiet \
+      -threads 4 -ss "$SEEK" -i /tmp/yt_vid.mp4 -an \
+      -vf "scale=640:480:force_original_aspect_ratio=decrease:flags=fast_bilinear,pad=640:480:(ow-iw)/2:(oh-ih)/2,fps=24" \
+      -pix_fmt rgba -f rawvideo pipe:1
+    ;;
+esac
