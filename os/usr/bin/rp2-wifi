@@ -1,0 +1,76 @@
+#!/bin/sh
+
+CMD="${1:-status}"
+CONF="/mnt/internal/wpa.conf"
+[ -d /mnt/internal ] || CONF="/tmp/wpa.conf"
+
+bring_up_hw() {
+  [ -e /dev/stpwmt ] || mknod -m 660 /dev/stpwmt c 190 0 2>/dev/null || true
+  [ -e /dev/wmtWifi ] || mknod -m 660 /dev/wmtWifi c 153 0 2>/dev/null || true
+  [ -e /dev/wmtDetect ] || mknod -m 660 /dev/wmtDetect c 154 0 2>/dev/null || true
+  if [ ! -d /sys/class/net/wlan0 ] && [ -e /dev/wmtWifi ]; then
+    echo 1 > /dev/wmtWifi 2>/dev/null || true
+    sleep 1
+  fi
+  if [ -d /sys/class/net/wlan0 ]; then
+    ip link set wlan0 up 2>/dev/null || true
+  fi
+}
+
+case "$CMD" in
+  init)
+    bring_up_hw
+    if [ -d /sys/class/net/eth0 ]; then
+      ip link set eth0 up 2>/dev/null || true
+      udhcpc -i eth0 -n -q -t 3 -s /etc/udhcpc/default.script 2>/dev/null &
+    fi
+    if [ -d /sys/class/net/wlan0 ] && [ -f "$CONF" ]; then
+      killall wpa_supplicant 2>/dev/null || true
+      wpa_supplicant -B -i wlan0 -c "$CONF" 2>/dev/null || true
+      udhcpc -i wlan0 -n -q -t 5 -s /etc/udhcpc/default.script 2>/dev/null &
+    fi
+    ;;
+  scan)
+    bring_up_hw
+    if [ -d /sys/class/net/wlan0 ]; then
+      iw dev wlan0 scan 2>/dev/null | grep "SSID:" | sed 's/.*SSID: //' | grep -v '^$' | sort -u
+    elif [ -d /sys/class/net/eth0 ]; then
+      echo "QEMU-Ethernet"
+    fi
+    ;;
+  connect)
+    SSID="$2"
+    PASS="$3"
+    if [ "$SSID" = "QEMU-Ethernet" ] && [ -d /sys/class/net/eth0 ]; then
+      ip link set eth0 up 2>/dev/null || true
+      udhcpc -i eth0 -n -q -t 5 -s /etc/udhcpc/default.script 2>/dev/null
+      exit $?
+    fi
+    bring_up_hw
+    mkdir -p "$(dirname "$CONF")"
+    cat <<EOF > "$CONF"
+ctrl_interface=/run/wpa_supplicant
+update_config=1
+network={
+    ssid="$SSID"
+    psk="$PASS"
+}
+EOF
+    killall wpa_supplicant 2>/dev/null || true
+    wpa_supplicant -B -i wlan0 -c "$CONF"
+    sleep 2
+    udhcpc -i wlan0 -n -q -t 8 -s /etc/udhcpc/default.script
+    ;;
+  status)
+    for iface in wlan0 eth0; do
+      if [ -d "/sys/class/net/$iface" ]; then
+        IP="$(ip -4 addr show dev "$iface" 2>/dev/null | grep 'inet ' | head -n 1 | awk '{print $2}' | cut -d/ -f1)"
+        if [ -n "$IP" ]; then
+          echo "ONLINE $iface $IP"
+          exit 0
+        fi
+      fi
+    done
+    echo "OFFLINE"
+    ;;
+esac

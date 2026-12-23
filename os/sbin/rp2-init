@@ -60,6 +60,10 @@ done
 
 echo 3 > /proc/sys/vm/drop_caches 2>/dev/null || true
 
+if [ -x /usr/bin/rp2-wifi ]; then
+  /usr/bin/rp2-wifi init >/dev/null 2>&1 &
+fi
+
 while true; do
   /usr/bin/pocket-ui
   sleep 1

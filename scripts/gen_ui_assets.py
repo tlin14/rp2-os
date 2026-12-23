@@ -164,6 +164,18 @@ def icon_power(d, s):
     d.line([(44, 10), (44, 42)], fill=255, width=7)
 
 
+def icon_wifi(d, s):
+    d.arc([10, 20, 78, 88], 225, 315, fill=255, width=6)
+    d.arc([22, 34, 66, 78], 225, 315, fill=255, width=6)
+    d.arc([34, 48, 54, 68], 225, 315, fill=255, width=6)
+    d.ellipse([39, 64, 49, 74], fill=255)
+
+
+def icon_youtube(d, s):
+    d.rounded_rectangle([10, 20, 78, 68], radius=14, outline=255, width=6)
+    d.polygon([(36, 33), (36, 55), (57, 44)], fill=255)
+
+
 def emit_icons(out_h):
     icons = [
         ("ICON_HOME", icon_home),
@@ -176,6 +188,8 @@ def emit_icons(out_h):
         ("ICON_THEME", icon_theme),
         ("ICON_REBOOT", icon_reboot),
         ("ICON_POWER", icon_power),
+        ("ICON_WIFI", icon_wifi),
+        ("ICON_YOUTUBE", icon_youtube),
     ]
     lines = ["#ifndef HD_ICONS_H", "#define HD_ICONS_H", "#include <stdint.h>", "#define HD_ICON_SZ 22"]
     for name, fn in icons:
@@ -186,8 +200,8 @@ def emit_icons(out_h):
             lines.append(f"  {chunk},")
         lines.append("};")
     lines.append("static const uint8_t *HD_RAIL_ICONS[5] = { ICON_HOME, ICON_MODEL, ICON_FILES, ICON_APPS, ICON_SYS };")
-    lines.append("static const uint8_t *HD_APP_ICONS[2] = { ICON_LIFE, ICON_GAMEPAD };")
-    lines.append("static const uint8_t *HD_SYS_ICONS[3] = { ICON_THEME, ICON_REBOOT, ICON_POWER };")
+    lines.append("static const uint8_t *HD_APP_ICONS[3] = { ICON_LIFE, ICON_GAMEPAD, ICON_YOUTUBE };")
+    lines.append("static const uint8_t *HD_SYS_ICONS[4] = { ICON_WIFI, ICON_THEME, ICON_REBOOT, ICON_POWER };")
     lines.append("#endif")
     open(out_h, "w").write("\n".join(lines) + "\n")
 

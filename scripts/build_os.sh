@@ -59,21 +59,44 @@ docker run --rm --platform=linux/arm/v7 \
 
     echo "--- [4/4] Building rootfs.ext4 (64 MB minimal Linux OS image) ---"
     rm -rf /work/build/staging/*
+    apk add --no-cache wpa_supplicant curl ca-certificates-bundle iw >/dev/null 2>&1 || true
+
     mkdir -p /work/build/staging/bin /work/build/staging/sbin \
-             /work/build/staging/usr/bin /work/build/staging/system/bin \
+             /work/build/staging/usr/bin /work/build/staging/usr/lib \
+             /work/build/staging/lib /work/build/staging/system/bin \
+             /work/build/staging/system/etc /work/build/staging/etc/firmware \
+             /work/build/staging/etc/udhcpc /work/build/staging/etc/ssl/certs \
              /work/build/staging/proc /work/build/staging/sys \
              /work/build/staging/dev /work/build/staging/tmp \
              /work/build/staging/run /work/build/staging/root \
-             /work/build/staging/mnt/sd /work/build/staging/etc
+             /work/build/staging/mnt/sd /work/build/staging/mnt/internal
 
     cp /bin/busybox.static /work/build/staging/bin/busybox
     chmod 755 /work/build/staging/bin/busybox
-    for cmd in sh ls cat cp mv rm mkdir rmdir touch head tail wc uname id mount umount echo sleep grep ps free top df vi sync reboot poweroff dmesg chmod chown ln; do
+    for cmd in sh ls cat cp mv rm mkdir rmdir touch head tail wc uname id mount umount echo sleep grep sed awk cut sort uniq ps free top df vi sync reboot poweroff dmesg chmod chown ln ip ifconfig route udhcpc ping wget nslookup killall dirname; do
       ln -sf busybox "/work/build/staging/bin/$cmd"
     done
     ln -sf /bin/busybox /work/build/staging/sbin/switch_root
     ln -sf /bin/sh /work/build/staging/sbin/sh
     ln -sf /bin/sh /work/build/staging/system/bin/sh
+
+    cp /lib/ld-musl-armhf.so.1 /work/build/staging/lib/
+    for bin in /usr/bin/curl /usr/sbin/wpa_supplicant /usr/sbin/iw; do
+      if [ -x "$bin" ]; then
+        cp "$bin" /work/build/staging/usr/bin/
+        for lib in $(ldd "$bin" 2>/dev/null | grep -o "/[^ ]*"); do
+          [ -f "$lib" ] && cp -L "$lib" /work/build/staging/usr/lib/ 2>/dev/null || true
+        done
+      fi
+    done
+    cp /etc/ssl/certs/ca-certificates.crt /work/build/staging/etc/ssl/certs/ 2>/dev/null || true
+    cp /work/os/etc/firmware/* /work/build/staging/etc/firmware/ 2>/dev/null || true
+    ln -sf /etc/firmware /work/build/staging/system/etc/firmware
+    ln -sf /etc/firmware /work/build/staging/lib/firmware
+    cp /work/os/etc/udhcpc/default.script /work/build/staging/etc/udhcpc/default.script
+    chmod 755 /work/build/staging/etc/udhcpc/default.script
+    cp /work/os/usr/bin/rp2-wifi /work/build/staging/usr/bin/rp2-wifi
+    chmod 755 /work/build/staging/usr/bin/rp2-wifi
 
     # Build tiny setuid-root helper so adb shell (uid 2000) can write to /mnt/sd and reboot
     cat <<'EOF' > /tmp/rp2_su.c
@@ -100,8 +123,7 @@ EOF
     echo "rp2os" > /work/build/staging/etc/hostname
 
     rm -f /work/build/rootfs.ext4
-    # Disable modern ext4 features (metadata_csum/64bit/orphan_file) unsupported by Linux 3.18
-    mke2fs -t ext4 -O ^metadata_csum,^64bit,^orphan_file -d /work/build/staging -L RP2OS -m 0 /work/build/rootfs.ext4 64M
+    mke2fs -t ext4 -O ^metadata_csum,^64bit,^orphan_file -d /work/build/staging -L RP2OS -m 0 /work/build/rootfs.ext4 80M
 
     echo "=== Build Complete ==="
     ls -lh /work/build/llama-cli /work/build/pocket-ui /work/build/initramfs.cpio.gz /work/build/rootfs.ext4

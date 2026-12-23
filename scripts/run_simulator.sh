@@ -48,5 +48,7 @@ exec qemu-system-arm \
   -device virtio-blk-pci,drive=hd1 \
   -device virtio-gpu-pci,xres=640,yres=480 \
   -device virtio-keyboard-pci \
+  -netdev user,id=net0 \
+  -device virtio-net-pci,netdev=net0 \
   -display cocoa,zoom-to-fit=on \
   -serial stdio

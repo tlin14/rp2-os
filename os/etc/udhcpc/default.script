@@ -1,0 +1,19 @@
+#!/bin/sh
+
+case "$1" in
+  deconfig)
+    ip addr flush dev "$interface" 2>/dev/null || true
+    ;;
+  bound|renew)
+    ip addr flush dev "$interface" 2>/dev/null || true
+    ip addr add "$ip/${mask:-24}" dev "$interface"
+    if [ -n "$router" ]; then
+      ip route replace default via "$router" dev "$interface"
+    fi
+    : > /etc/resolv.conf
+    for d in $dns; do
+      echo "nameserver $d" >> /etc/resolv.conf
+    done
+    [ -s /etc/resolv.conf ] || echo "nameserver 8.8.8.8" > /etc/resolv.conf
+    ;;
+esac

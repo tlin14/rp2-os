@@ -34,7 +34,7 @@ mount -t sysfs sysfs /sys
 mount -t devtmpfs devtmpfs /dev
 
 echo "[rp2os-sim] Loading QEMU virtio GPU, input, and storage drivers..."
-for mod in virtio_pci virtio_mmio virtio_blk virtio-gpu virtio_input evdev crc32c_generic libcrc32c ext4 loop; do
+for mod in virtio_pci virtio_mmio virtio_blk virtio_net virtio-gpu virtio_input evdev crc32c_generic libcrc32c ext4 loop; do
   modprobe "$mod" 2>/dev/null || true
 done
 

@@ -136,8 +136,41 @@ typedef enum {
     SUB_NONE = 0,
     SUB_AI_OSK,
     SUB_GOL,
-    SUB_INPUT_TEST
+    SUB_INPUT_TEST,
+    SUB_WIFI,
+    SUB_YOUTUBE
 } SubView;
+
+typedef enum {
+    OSK_CHAT = 0,
+    OSK_WIFI_PASS,
+    OSK_YT_SEARCH
+} OskMode;
+
+static OskMode g_osk_mode = OSK_CHAT;
+
+#define MAX_SSIDS 12
+static char g_wifi_status[96] = "OFFLINE";
+static char g_ssids[MAX_SSIDS][64];
+static int g_ssid_count = 0;
+static int g_ssid_cursor = 0;
+
+#define MAX_YT 12
+typedef struct {
+    char id[20];
+    char title[128];
+    char channel[64];
+    char duration[16];
+    char views[32];
+} YtVideo;
+
+static YtVideo g_yt[MAX_YT];
+static int g_yt_count = 0;
+static int g_yt_cursor = 0;
+static char g_yt_query[96] = "retroid pocket 2";
+static char g_yt_status[96] = "Press Y to load videos";
+static const char *YT_PRESETS[4] = { "retroid pocket 2", "linux handheld", "local ai llm", "lofi hip hop" };
+static int g_yt_preset_idx = 0;
 
 static const char *RAIL_TITLES[RAIL_COUNT] = { "Home", "Models", "Files", "Apps", "System" };
 
@@ -1104,6 +1137,127 @@ static void scan_files(void) {
     if (g_file_count > 0) load_file_preview(g_file_cursor);
 }
 
+static void wifi_refresh_status(void) {
+    FILE *fp = popen("/usr/bin/rp2-wifi status 2>/dev/null", "r");
+    if (!fp) { snprintf(g_wifi_status, sizeof(g_wifi_status), "OFFLINE"); return; }
+    if (!fgets(g_wifi_status, sizeof(g_wifi_status), fp)) snprintf(g_wifi_status, sizeof(g_wifi_status), "OFFLINE");
+    pclose(fp);
+    size_t l = strlen(g_wifi_status);
+    while (l > 0 && (g_wifi_status[l - 1] == '\n' || g_wifi_status[l - 1] == '\r')) g_wifi_status[--l] = '\0';
+}
+
+static void wifi_scan_networks(void) {
+    wifi_refresh_status();
+    g_ssid_count = 0;
+    FILE *fp = popen("/usr/bin/rp2-wifi scan 2>/dev/null", "r");
+    if (!fp) return;
+    char line[80];
+    while (fgets(line, sizeof(line), fp) && g_ssid_count < MAX_SSIDS) {
+        size_t l = strlen(line);
+        while (l > 0 && (line[l - 1] == '\n' || line[l - 1] == '\r')) line[--l] = '\0';
+        if (l > 0) snprintf(g_ssids[g_ssid_count++], sizeof(g_ssids[0]), "%s", line);
+    }
+    pclose(fp);
+    if (g_ssid_cursor >= g_ssid_count) g_ssid_cursor = 0;
+}
+
+static void wifi_connect_ssid(const char *ssid, const char *pass) {
+    char cmd[256];
+    snprintf(cmd, sizeof(cmd), "/usr/bin/rp2-wifi connect '%s' '%s' >/dev/null 2>&1", ssid, pass);
+    (void)system(cmd);
+    wifi_refresh_status();
+}
+
+static int extract_json_field(const char *src, const char *key, char *dst, size_t dst_sz) {
+    const char *p = strstr(src, key);
+    if (!p) return 0;
+    p += strlen(key);
+    size_t i = 0;
+    while (*p && *p != '"' && i + 1 < dst_sz) {
+        if (*p == '\\' && p[1]) {
+            p++;
+            if (*p == 'u' && p[1] && p[2] && p[3] && p[4]) { p += 4; dst[i++] = ' '; }
+            else dst[i++] = *p;
+        } else {
+            unsigned char c = (unsigned char)*p;
+            dst[i++] = (c >= 32 && c <= 126) ? (char)c : ' ';
+        }
+        p++;
+    }
+    dst[i] = '\0';
+    return i > 0;
+}
+
+static void yt_search(const char *query) {
+    snprintf(g_yt_query, sizeof(g_yt_query), "%s", query);
+    g_yt_count = 0;
+    g_yt_cursor = 0;
+    snprintf(g_yt_status, sizeof(g_yt_status), "Searching YouTube...");
+
+    char enc[256];
+    size_t ei = 0;
+    for (const char *p = query; *p && ei + 3 < sizeof(enc); p++) {
+        if (*p == ' ') enc[ei++] = '+';
+        else if ((*p >= 'a' && *p <= 'z') || (*p >= 'A' && *p <= 'Z') || (*p >= '0' && *p <= '9') || *p == '-' || *p == '_') enc[ei++] = *p;
+    }
+    enc[ei] = '\0';
+
+    char cmd[384];
+    snprintf(cmd, sizeof(cmd),
+             "/usr/bin/curl -fsSL --max-time 10 -A 'Mozilla/5.0' 'https://www.youtube.com/results?search_query=%s' 2>/dev/null",
+             enc);
+    FILE *fp = popen(cmd, "r");
+    if (!fp) { snprintf(g_yt_status, sizeof(g_yt_status), "curl failed (check Wi-Fi)"); return; }
+
+    size_t cap = 600 * 1024;
+    char *html = malloc(cap);
+    if (!html) { pclose(fp); return; }
+    size_t len = 0;
+    while (len + 4096 < cap) {
+        size_t n = fread(html + len, 1, 4096, fp);
+        if (n == 0) break;
+        len += n;
+    }
+    html[len] = '\0';
+    pclose(fp);
+
+    if (len < 1000) {
+        snprintf(g_yt_status, sizeof(g_yt_status), "Offline or no response (open System -> Wi-Fi)");
+        free(html);
+        return;
+    }
+
+    const char *cur = html;
+    while (g_yt_count < MAX_YT) {
+        const char *vr = strstr(cur, "\"videoRenderer\":{");
+        if (!vr) break;
+        cur = vr + 17;
+        YtVideo *v = &g_yt[g_yt_count];
+        memset(v, 0, sizeof(*v));
+        if (!extract_json_field(cur, "\"videoId\":\"", v->id, sizeof(v->id))) continue;
+        int dup = 0;
+        for (int j = 0; j < g_yt_count; j++) if (strcmp(g_yt[j].id, v->id) == 0) dup = 1;
+        if (dup) continue;
+        if (!extract_json_field(cur, "\"title\":{\"runs\":[{\"text\":\"", v->title, sizeof(v->title))) continue;
+        if (!extract_json_field(cur, "\"ownerText\":{\"runs\":[{\"text\":\"", v->channel, sizeof(v->channel))) {
+            snprintf(v->channel, sizeof(v->channel), "YouTube");
+        }
+        if (!extract_json_field(cur, "\"lengthText\":{", v->duration, sizeof(v->duration))) {
+            snprintf(v->duration, sizeof(v->duration), "LIVE");
+        } else {
+            const char *lt = strstr(cur, "\"lengthText\":");
+            if (lt && lt - cur < 4000) extract_json_field(lt, "\"simpleText\":\"", v->duration, sizeof(v->duration));
+        }
+        const char *vt = strstr(cur, "\"shortViewCountText\":");
+        if (vt && vt - cur < 4500) extract_json_field(vt, "\"simpleText\":\"", v->views, sizeof(v->views));
+        if (v->views[0] == '\0') snprintf(v->views, sizeof(v->views), "Video");
+        g_yt_count++;
+    }
+    free(html);
+    if (g_yt_count > 0) snprintf(g_yt_status, sizeof(g_yt_status), "%d videos loaded", g_yt_count);
+    else snprintf(g_yt_status, sizeof(g_yt_status), "No videos parsed for '%s'", query);
+}
+
 static void read_mem_mb(long *free_mb, long *total_mb) {
     *free_mb = 0; *total_mb = 1000;
     FILE *f = fopen("/proc/meminfo", "r");
@@ -1678,6 +1832,81 @@ int main(void) {
             fb_draw_hd_text(&fb, &FONT_MD, mx + 22, 344, mw - 44, "A  B  X  Y   |   L1  R1  L2  R2", th->text);
             fb_draw_hd_text(&fb, &FONT_MD, mx + 22, 376, mw - 44, "START  SELECT  VOL+  VOL-  POWER", th->text);
             fb_draw_hd_text(&fb, &FONT_SM, mx + 22, 412, mw - 44, "Native /dev/retroid_input + mtk-kpd", th->dim);
+        } else if (sub == SUB_WIFI) {
+            draw_ide_chrome(&fb, RAIL_SYS, "Up/Down: Network   A: Connect   Y: Rescan   B: Back", 1, 0);
+            int mx = 60, mw = fb.width - 72;
+            fb_fill_rrect(&fb, mx, 50, mw, 52, 10, th->card);
+            fb_draw_rrect(&fb, mx, 50, mw, 52, 10, strncmp(g_wifi_status, "ONLINE", 6) == 0 ? th->ok : th->border);
+            fb_draw_hd_text(&fb, &FONT_XS, mx + 14, 57, 160, "NETWORK STATUS", th->dim);
+            fb_draw_hd_text(&fb, &FONT_MD, mx + 14, 73, mw - 28, g_wifi_status,
+                            strncmp(g_wifi_status, "ONLINE", 6) == 0 ? th->ok : th->warn);
+
+            fb_fill_rrect(&fb, mx, 112, mw, 336, 10, th->panel);
+            fb_draw_rrect(&fb, mx, 112, mw, 336, 10, th->border);
+            fb_draw_hd_text(&fb, &FONT_XS, mx + 14, 122, 300, "AVAILABLE NETWORKS  (Y: Rescan  |  A: Connect)", th->dim);
+            if (g_ssid_count == 0) {
+                fb_draw_hd_text(&fb, &FONT_MD, mx + 14, 158, mw - 28, "No Wi-Fi networks found. Press Y to scan.", th->dim);
+            } else {
+                for (int i = 0; i < g_ssid_count && i < 7; i++) {
+                    int y = 144 + i * 42;
+                    int sel = (i == g_ssid_cursor);
+                    fb_fill_rrect(&fb, mx + 12, y, mw - 24, 34, 8, sel ? th->card_hi : th->card);
+                    fb_draw_rrect(&fb, mx + 12, y, mw - 24, 34, 8, sel ? th->accent : th->border);
+                    fb_draw_hd_text(&fb, &FONT_SM, mx + 24, y + 10, mw - 50, g_ssids[i], sel ? th->text : th->dim);
+                }
+            }
+        } else if (sub == SUB_YOUTUBE) {
+            draw_ide_chrome(&fb, RAIL_APPS, "Up/Down: Video   X: Search   L2/R2: Topic   Y: Reload   B: Back", 1, 0);
+            int mx = 58, mw = fb.width - 70;
+            fb_fill_rrect(&fb, mx, 48, mw, 38, 10, th->card);
+            fb_draw_rrect(&fb, mx, 48, mw, 38, 10, th->accent);
+            char hdr[128];
+            snprintf(hdr, sizeof(hdr), "YouTube:  %s", g_yt_query);
+            fb_draw_hd_text(&fb, &FONT_SM, mx + 14, 59, mw - 160, hdr, th->text);
+            fb_draw_hd_text(&fb, &FONT_XS, mx + mw - 140, 61, 130, g_yt_status, th->accent2);
+
+            int lw = 250;
+            fb_fill_rrect(&fb, mx, 96, lw, 352, 10, th->panel);
+            fb_draw_rrect(&fb, mx, 96, lw, 352, 10, th->border);
+            if (g_yt_count == 0) {
+                fb_draw_hd_wrapped(&fb, &FONT_SM, mx + 12, 114, lw - 24, 430, g_yt_status, th->warn, 0);
+            } else {
+                int start = (g_yt_cursor >= 7) ? (g_yt_cursor - 6) : 0;
+                for (int i = 0; i < 7 && (start + i) < g_yt_count; i++) {
+                    int idx = start + i;
+                    int y = 104 + i * 48;
+                    int sel = (idx == g_yt_cursor);
+                    fb_fill_rrect(&fb, mx + 8, y, lw - 16, 42, 8, sel ? th->card_hi : th->card);
+                    fb_draw_rrect(&fb, mx + 8, y, lw - 16, 42, 8, sel ? th->accent : th->border);
+                    fb_draw_hd_text(&fb, &FONT_SM, mx + 16, y + 6, lw - 32, g_yt[idx].title, sel ? th->text : th->dim);
+                    char meta[64];
+                    snprintf(meta, sizeof(meta), "%s  |  %s", g_yt[idx].duration, g_yt[idx].channel);
+                    fb_draw_hd_text(&fb, &FONT_XS, mx + 16, y + 25, lw - 32, meta, sel ? th->accent2 : th->dim);
+                }
+            }
+
+            int rx = mx + lw + 10;
+            int rw = mw - lw - 10;
+            fb_fill_rrect(&fb, rx, 96, rw, 352, 10, th->card);
+            fb_draw_rrect(&fb, rx, 96, rw, 352, 10, th->border);
+            if (g_yt_count > 0) {
+                YtVideo *v = &g_yt[g_yt_cursor];
+                fb_fill_rrect(&fb, rx + 14, 110, rw - 28, 108, 10, th->bg);
+                fb_draw_rrect(&fb, rx + 14, 110, rw - 28, 108, 10, th->border);
+                fb_blit_alpha(&fb, rx + rw / 2 - 11, 152, HD_ICON_SZ, HD_ICON_SZ, ICON_YOUTUBE, th->accent);
+                fb_draw_hd_wrapped(&fb, &FONT_MD, rx + 14, 232, rw - 28, 316, v->title, th->text, 0);
+                char line[128];
+                snprintf(line, sizeof(line), "Channel:   %s", v->channel);
+                fb_draw_hd_text(&fb, &FONT_SM, rx + 14, 326, rw - 28, line, th->accent2);
+                snprintf(line, sizeof(line), "Duration:  %s   |   %s", v->duration, v->views);
+                fb_draw_hd_text(&fb, &FONT_SM, rx + 14, 352, rw - 28, line, th->ok);
+                snprintf(line, sizeof(line), "https://youtu.be/%s", v->id);
+                fb_draw_hd_text(&fb, &FONT_XS, rx + 14, 386, rw - 28, line, th->dim);
+                fb_draw_hd_text(&fb, &FONT_XS, rx + 14, 418, rw - 28, "X: New Search   |   L2/R2: Preset Topic", th->dim);
+            } else {
+                fb_draw_hd_text(&fb, &FONT_MD, rx + 18, 130, rw - 36, "YouTube Browser", th->accent);
+                fb_draw_hd_wrapped(&fb, &FONT_SM, rx + 18, 166, rw - 36, 360, "Connect to Wi-Fi in System -> Wi-Fi (or use QEMU Ethernet), then press Y to load videos or X to search.", th->dim, 0);
+            }
         } else if (rail == RAIL_AI) {
             draw_ide_chrome(&fb, RAIL_AI,
                             g_has_session
@@ -1748,40 +1977,41 @@ int main(void) {
             fb_draw_hd_wrapped(&fb, &FONT_SM, mx + 14, 92, mw - 28, 432, g_file_preview, th->text, 0);
         } else if (rail == RAIL_APPS) {
             draw_ide_chrome(&fb, RAIL_APPS, "Left/Right: Select Tile   A: Open App   L1/R1: View", 1, 0);
-            const char *apps[2] = { "Game of Life", "Input Tester" };
-            const char *desc[2] = {
+            const char *apps[3] = { "Game of Life", "Input Tester", "YouTube" };
+            const char *desc[3] = {
                 "Conway's Game of Life cellular automaton running natively on /dev/fb0 with Gosper Glider Gun.",
-                "Verify every Retroid Pocket 2 hardware button, both analog sticks, volume keys, and power key."
+                "Verify every Retroid Pocket 2 hardware button, both analog sticks, volume keys, and power key.",
+                "Browse and search live YouTube videos over Wi-Fi or QEMU Ethernet directly on PocketOS."
             };
-            for (int i = 0; i < 2; i++) {
-                int tx = 72 + i * 164;
-                int ty = 92;
-                int tw = 144, thh = 132;
+            for (int i = 0; i < 3; i++) {
+                int tx = 66 + i * 186;
+                int ty = 86;
+                int tw = 168, thh = 132;
                 int sel = (i == cursor);
                 fb_fill_rrect(&fb, tx, ty, tw, thh, 14, sel ? th->card_hi : th->card);
                 fb_draw_rrect(&fb, tx, ty, tw, thh, 14, sel ? th->accent : th->border);
-                fb_fill_rrect(&fb, tx + 46, ty + 24, 52, 52, 12, sel ? th->accent : th->panel);
-                fb_blit_alpha(&fb, tx + 61, ty + 39, HD_ICON_SZ, HD_ICON_SZ, HD_APP_ICONS[i], sel ? th->bg : th->text);
+                fb_fill_rrect(&fb, tx + 58, ty + 22, 52, 52, 12, sel ? th->accent : th->panel);
+                fb_blit_alpha(&fb, tx + 73, ty + 37, HD_ICON_SZ, HD_ICON_SZ, HD_APP_ICONS[i], sel ? th->bg : th->text);
                 int lw = hd_text_width(&FONT_SM, apps[i]);
                 fb_draw_hd_text(&fb, &FONT_SM, tx + (tw - lw) / 2, ty + 94, tw - 12, apps[i], sel ? th->text : th->dim);
             }
-            fb_fill_rrect(&fb, 72, 248, fb.width - 96, 186, 12, th->card);
-            fb_draw_rrect(&fb, 72, 248, fb.width - 96, 186, 12, th->border);
-            fb_draw_hd_text(&fb, &FONT_LG, 92, 266, 480, apps[cursor], th->accent);
-            fb_draw_hd_wrapped(&fb, &FONT_MD, 92, 306, fb.width - 136, 390, desc[cursor], th->text, 0);
-            fb_draw_hd_text(&fb, &FONT_SM, 92, 404, 300, "Press A to enter app", th->ok);
+            fb_fill_rrect(&fb, 66, 240, fb.width - 84, 194, 12, th->card);
+            fb_draw_rrect(&fb, 66, 240, fb.width - 84, 194, 12, th->border);
+            fb_draw_hd_text(&fb, &FONT_LG, 86, 258, 480, apps[cursor], th->accent);
+            fb_draw_hd_wrapped(&fb, &FONT_MD, 86, 298, fb.width - 124, 386, desc[cursor], th->text, 0);
+            fb_draw_hd_text(&fb, &FONT_SM, 86, 400, 300, "Press A to enter app", th->ok);
         } else if (rail == RAIL_SYS) {
             draw_ide_chrome(&fb, RAIL_SYS, "Left/Right: Select Tile   A: Execute   L1/R1: View", 1, 0);
-            const char *sys_items[3] = { "Theme", "Reboot", "Power Off" };
-            for (int i = 0; i < 3; i++) {
-                int tx = 72 + i * 184;
-                int ty = 86;
-                int tw = 164, thh = 104;
+            const char *sys_items[4] = { "Wi-Fi", "Theme", "Reboot", "Power Off" };
+            for (int i = 0; i < 4; i++) {
+                int tx = 62 + i * 142;
+                int ty = 80;
+                int tw = 132, thh = 104;
                 int sel = (i == sys_cursor);
                 fb_fill_rrect(&fb, tx, ty, tw, thh, 12, sel ? th->card_hi : th->card);
                 fb_draw_rrect(&fb, tx, ty, tw, thh, 12, sel ? th->accent : th->border);
-                fb_fill_rrect(&fb, tx + 58, ty + 16, 48, 48, 12, sel ? th->accent : th->panel);
-                fb_blit_alpha(&fb, tx + 71, ty + 29, HD_ICON_SZ, HD_ICON_SZ, HD_SYS_ICONS[i], sel ? th->bg : th->text);
+                fb_fill_rrect(&fb, tx + 42, ty + 16, 48, 48, 12, sel ? th->accent : th->panel);
+                fb_blit_alpha(&fb, tx + 55, ty + 29, HD_ICON_SZ, HD_ICON_SZ, HD_SYS_ICONS[i], sel ? th->bg : th->text);
                 int lw = hd_text_width(&FONT_SM, sys_items[i]);
                 fb_draw_hd_text(&fb, &FONT_SM, tx + (tw - lw) / 2, ty + 74, tw - 12, sys_items[i], sel ? th->text : th->dim);
             }
@@ -1901,12 +2131,55 @@ int main(void) {
             } else if (b == UI_B) {
                 size_t len = strlen(g_custom_prompt);
                 if (len > 0) g_custom_prompt[len - 1] = '\0';
-                else sub = SUB_NONE;
+                else sub = (g_osk_mode == OSK_WIFI_PASS) ? SUB_WIFI : (g_osk_mode == OSK_YT_SEARCH ? SUB_YOUTUBE : SUB_NONE);
             } else if (b == UI_START && g_custom_prompt[0] != '\0') {
-                sub = SUB_NONE;
-                focus_main = 1;
-                stop_prompt_gen();
-                run_llm_prompt(&fb, g_custom_prompt, cursor, in_fds, in_cnt, g_has_session);
+                if (g_osk_mode == OSK_WIFI_PASS) {
+                    sub = SUB_WIFI;
+                    if (g_ssid_cursor < g_ssid_count) wifi_connect_ssid(g_ssids[g_ssid_cursor], g_custom_prompt);
+                } else if (g_osk_mode == OSK_YT_SEARCH) {
+                    sub = SUB_YOUTUBE;
+                    yt_search(g_custom_prompt);
+                } else {
+                    sub = SUB_NONE;
+                    focus_main = 1;
+                    stop_prompt_gen();
+                    run_llm_prompt(&fb, g_custom_prompt, cursor, in_fds, in_cnt, g_has_session);
+                }
+            }
+        } else if (sub == SUB_WIFI) {
+            if (b == UI_B) sub = SUB_NONE;
+            else if (b == UI_Y) wifi_scan_networks();
+            else if (g_ssid_count > 0) {
+                if (b == UI_UP) g_ssid_cursor = (g_ssid_cursor + g_ssid_count - 1) % g_ssid_count;
+                else if (b == UI_DOWN) g_ssid_cursor = (g_ssid_cursor + 1) % g_ssid_count;
+                else if (b == UI_A || b == UI_START) {
+                    if (strcmp(g_ssids[g_ssid_cursor], "QEMU-Ethernet") == 0) {
+                        wifi_connect_ssid("QEMU-Ethernet", "");
+                    } else {
+                        g_osk_mode = OSK_WIFI_PASS;
+                        g_custom_prompt[0] = '\0';
+                        g_osk_r = 1; g_osk_c = 0;
+                        sub = SUB_AI_OSK;
+                    }
+                }
+            }
+        } else if (sub == SUB_YOUTUBE) {
+            if (b == UI_B) sub = SUB_NONE;
+            else if (b == UI_Y) yt_search(g_yt_query);
+            else if (b == UI_X) {
+                g_osk_mode = OSK_YT_SEARCH;
+                g_custom_prompt[0] = '\0';
+                g_osk_r = -1; g_osk_sug_idx = 0;
+                sub = SUB_AI_OSK;
+            } else if (b == UI_L2) {
+                g_yt_preset_idx = (g_yt_preset_idx + 3) % 4;
+                yt_search(YT_PRESETS[g_yt_preset_idx]);
+            } else if (b == UI_R2) {
+                g_yt_preset_idx = (g_yt_preset_idx + 1) % 4;
+                yt_search(YT_PRESETS[g_yt_preset_idx]);
+            } else if (g_yt_count > 0) {
+                if (b == UI_UP) g_yt_cursor = (g_yt_cursor + g_yt_count - 1) % g_yt_count;
+                else if (b == UI_DOWN) g_yt_cursor = (g_yt_cursor + 1) % g_yt_count;
             }
         } else if (sub == SUB_GOL) {
             if (b == UI_B) sub = SUB_NONE;
@@ -1926,7 +2199,7 @@ int main(void) {
         } else if (sub == SUB_INPUT_TEST) {
             (void)b;
         } else if (rail == RAIL_AI) {
-            if (b == UI_X) { sub = SUB_AI_OSK; g_custom_prompt[0] = '\0'; g_osk_r = -1; g_osk_sug_idx = 0; }
+            if (b == UI_X) { g_osk_mode = OSK_CHAT; sub = SUB_AI_OSK; g_custom_prompt[0] = '\0'; g_osk_r = -1; g_osk_sug_idx = 0; }
             else if (g_has_session) {
                 if (b == UI_Y) {
                     g_has_session = 0;
@@ -1943,6 +2216,7 @@ int main(void) {
                     g_chat_scroll++;
                 } else if (b == UI_A || b == UI_START) {
                     if (g_followup_idx == 3) {
+                        g_osk_mode = OSK_CHAT;
                         sub = SUB_AI_OSK;
                         g_custom_prompt[0] = '\0';
                         g_osk_r = -1;
@@ -1983,24 +2257,29 @@ int main(void) {
                 else if (b == UI_DOWN) { g_file_cursor = (g_file_cursor + 1) % g_file_count; load_file_preview(g_file_cursor); }
             }
         } else if (rail == RAIL_APPS) {
-            if (b == UI_LEFT || b == UI_RIGHT || b == UI_UP || b == UI_DOWN) cursor = 1 - cursor;
+            if (b == UI_LEFT || b == UI_UP) cursor = (cursor + 2) % 3;
+            else if (b == UI_RIGHT || b == UI_DOWN) cursor = (cursor + 1) % 3;
             else if (b == UI_A || b == UI_START) {
                 if (cursor == 0) {
                     if (gol_population() == 0) { gol_clear(); gol_spawn_gun(2, 2); }
                     g_gol_running = 1;
                     sub = SUB_GOL;
-                } else {
+                } else if (cursor == 1) {
                     sub = SUB_INPUT_TEST;
+                } else {
+                    sub = SUB_YOUTUBE;
+                    if (g_yt_count == 0) yt_search(g_yt_query);
                 }
             }
         } else if (rail == RAIL_SYS) {
             if (b == UI_Y) g_theme_idx = 1 - g_theme_idx;
-            else if (b == UI_LEFT || b == UI_UP) sys_cursor = (sys_cursor + 2) % 3;
-            else if (b == UI_RIGHT || b == UI_DOWN) sys_cursor = (sys_cursor + 1) % 3;
+            else if (b == UI_LEFT || b == UI_UP) sys_cursor = (sys_cursor + 3) % 4;
+            else if (b == UI_RIGHT || b == UI_DOWN) sys_cursor = (sys_cursor + 1) % 4;
             else if (b == UI_A || b == UI_START) {
-                if (sys_cursor == 0) g_theme_idx = 1 - g_theme_idx;
-                else if (sys_cursor == 1) { sync(); reboot(RB_AUTOBOOT); }
-                else if (sys_cursor == 2) { sync(); reboot(RB_POWER_OFF); }
+                if (sys_cursor == 0) { wifi_scan_networks(); sub = SUB_WIFI; }
+                else if (sys_cursor == 1) g_theme_idx = 1 - g_theme_idx;
+                else if (sys_cursor == 2) { sync(); reboot(RB_AUTOBOOT); }
+                else if (sys_cursor == 3) { sync(); reboot(RB_POWER_OFF); }
             }
         }
     }
