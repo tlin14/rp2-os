@@ -1015,6 +1015,7 @@ static int poll_power_key_only(int in_fds[MAX_EVENTS], int in_cnt, int timeout_m
 static void read_battery_status(int *pct_out, int *charging_out);
 
 static void enter_sleep_mode(Framebuffer *fb, int in_fds[MAX_EVENTS], int in_cnt) {
+    write_sysfs("/sys/class/leds/lcd-backlight/brightness", "1");
     write_sysfs("/sys/class/leds/lcd-backlight/brightness", "0");
     set_indicator_leds(0);
     if (fb->fd >= 0) ioctl(fb->fd, FBIOBLANK, FB_BLANK_POWERDOWN);
@@ -2518,6 +2519,7 @@ int main(void) {
     srand((unsigned int)time(NULL) ^ (unsigned int)getpid());
     Framebuffer fb;
     fb_init(&fb);
+    write_sysfs("/sys/class/leds/lcd-backlight/brightness", "180");
     play_boot_splash(&fb);
     open_retroid_input();
     int in_fds[MAX_EVENTS];
