@@ -45,6 +45,9 @@ docker run --rm --platform=linux/arm/v7 \
       /work/engine/rp2_llm.c -lm -o /work/build/rp2-llm
     strip /work/build/rp2-llm
 
+    gcc -O2 -static /work/os/src/rp2_wmt_init.c -o /work/build/rp2-wmt-init
+    strip /work/build/rp2-wmt-init
+
     echo "--- [3/4] Building initramfs.cpio.gz ---"
     rm -rf /work/build/initramfs_root/*
     mkdir -p /work/build/initramfs_root/bin /work/build/initramfs_root/proc \
@@ -73,7 +76,7 @@ docker run --rm --platform=linux/arm/v7 \
 
     cp /bin/busybox.static /work/build/staging/bin/busybox
     chmod 755 /work/build/staging/bin/busybox
-    for cmd in sh ls cat cp mv rm mkdir rmdir touch head tail wc uname id mount umount echo sleep grep sed awk cut sort uniq ps free top df vi sync reboot poweroff dmesg chmod chown ln ip ifconfig route udhcpc ping wget nslookup killall dirname; do
+    for cmd in sh ls cat cp mv rm mkdir rmdir touch head tail wc uname id mount umount echo sleep grep sed awk cut sort uniq ps free top df vi sync reboot poweroff dmesg chmod chown ln ip ifconfig route udhcpc ping wget nslookup killall dirname mknod; do
       ln -sf busybox "/work/build/staging/bin/$cmd"
     done
     ln -sf /bin/busybox /work/build/staging/sbin/switch_root
@@ -122,6 +125,7 @@ EOF
     fi
     cp /work/build/pocket-ui /work/build/staging/usr/bin/pocket-ui
     cp /work/build/rp2-llm /work/build/staging/usr/bin/rp2-llm
+    cp /work/build/rp2-wmt-init /work/build/staging/usr/bin/rp2-wmt-init
     cp /work/build/llama-cli /work/build/staging/usr/bin/llama-cli
     if [ -x /work/build/ffmpeg ]; then
       cp /work/build/ffmpeg /work/build/staging/usr/bin/ffmpeg

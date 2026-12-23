@@ -5,15 +5,19 @@ CONF="/mnt/internal/wpa.conf"
 [ -d /mnt/internal ] || CONF="/tmp/wpa.conf"
 
 bring_up_hw() {
+  [ -e /dev/wmtdetect ] || mknod -m 660 /dev/wmtdetect c 154 0 2>/dev/null || true
   [ -e /dev/stpwmt ] || mknod -m 660 /dev/stpwmt c 190 0 2>/dev/null || true
   [ -e /dev/wmtWifi ] || mknod -m 660 /dev/wmtWifi c 153 0 2>/dev/null || true
-  [ -e /dev/wmtDetect ] || mknod -m 660 /dev/wmtDetect c 154 0 2>/dev/null || true
+  if [ ! -d /sys/class/net/wlan0 ] && [ -e /dev/wmtdetect ] && [ -x /usr/bin/rp2-wmt-init ]; then
+    /usr/bin/rp2-wmt-init >/dev/null 2>&1 || true
+    sleep 1
+  fi
   if [ ! -d /sys/class/net/wlan0 ] && [ -e /dev/wmtWifi ]; then
     echo 1 > /dev/wmtWifi 2>/dev/null || true
     sleep 1
   fi
   if [ -d /sys/class/net/wlan0 ]; then
-    ip link set wlan0 up 2>/dev/null || true
+    ifconfig wlan0 up 2>/dev/null || true
   fi
 }
 

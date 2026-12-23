@@ -1,0 +1,57 @@
+#include <errno.h>
+#include <fcntl.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/ioctl.h>
+#include <sys/stat.h>
+#include <sys/sysmacros.h>
+#include <unistd.h>
+
+#define WMT_DETECT_IOC_MAGIC 'w'
+#define COMBO_IOCTL_SET_CHIP_ID    _IOW(WMT_DETECT_IOC_MAGIC, 1, int)
+#define COMBO_IOCTL_GET_SOC_CHIPID _IOR(WMT_DETECT_IOC_MAGIC, 3, int)
+#define COMBO_IOCTL_DO_MODULE_INIT _IOR(WMT_DETECT_IOC_MAGIC, 4, int)
+
+#define WMT_IOC_MAGIC 0xa0
+#define WMT_IOCTL_SET_PATCH_NAME _IOW(WMT_IOC_MAGIC, 4, char *)
+#define WMT_IOCTL_SET_STP_MODE   _IOW(WMT_IOC_MAGIC, 5, int)
+
+int main(void) {
+    int chip = 0x6580;
+    int fd = open("/dev/wmtdetect", O_RDWR);
+    if (fd >= 0) {
+        int c = ioctl(fd, COMBO_IOCTL_GET_SOC_CHIPID, 0);
+        if (c > 0) chip = c;
+        ioctl(fd, COMBO_IOCTL_SET_CHIP_ID, chip);
+        ioctl(fd, COMBO_IOCTL_DO_MODULE_INIT, chip);
+        close(fd);
+    }
+
+    usleep(300000);
+    mknod("/dev/stpwmt", S_IFCHR | 0660, makedev(190, 0));
+    mknod("/dev/wmtWifi", S_IFCHR | 0660, makedev(153, 0));
+
+    int sfd = open("/dev/stpwmt", O_RDWR);
+    if (sfd >= 0) {
+        char patch[256] = "ROMv2_lm_patch_1_1_hdr.bin";
+        ioctl(sfd, WMT_IOCTL_SET_PATCH_NAME, patch);
+        ioctl(sfd, WMT_IOCTL_SET_STP_MODE, (2 << 4) | 4);
+
+        pid_t pid = fork();
+        if (pid == 0) {
+            setsid();
+            while (1) pause();
+        }
+        close(sfd);
+    }
+
+    usleep(300000);
+    int wfd = open("/dev/wmtWifi", O_WRONLY);
+    if (wfd >= 0) {
+        ssize_t wr = write(wfd, "1", 1);
+        (void)wr;
+        close(wfd);
+    }
+    return 0;
+}
