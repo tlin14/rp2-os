@@ -153,13 +153,15 @@ typedef enum {
     SUB_WIFI,
     SUB_BT,
     SUB_YOUTUBE,
+    SUB_BROWSER,
     SUB_FILES
 } SubView;
 
 typedef enum {
     OSK_CHAT = 0,
     OSK_WIFI_PASS,
-    OSK_YT_SEARCH
+    OSK_YT_SEARCH,
+    OSK_BROWSER
 } OskMode;
 
 static OskMode g_osk_mode = OSK_CHAT;
@@ -1066,6 +1068,253 @@ static void bt_refresh_state(void) {
         fclose(f);
     }
     if (g_bt_cursor >= g_bt_count) g_bt_cursor = (g_bt_count > 0) ? (g_bt_count - 1) : 0;
+}
+
+#define MAX_WEB_LINKS 64
+#define MAX_WEB_HIST  16
+#define MAX_WEB_TEXT  24576
+
+typedef struct {
+    char label[72];
+    char url[256];
+} WebLink;
+
+static char g_web_url[256] = "https://lite.cnn.com/";
+static char g_web_title[80] = "PocketOS Web Browser";
+static char g_web_text[MAX_WEB_TEXT];
+static WebLink g_web_links[MAX_WEB_LINKS];
+static int g_web_link_cnt = 0;
+static int g_web_link_sel = 0;
+static int g_web_scroll = 0;
+static int g_web_loaded = 0;
+static char g_web_hist[MAX_WEB_HIST][256];
+static int g_web_hist_cnt = 0;
+static int g_web_bm_idx = 0;
+static const char *WEB_BM_NAMES[4] = { "CNN Lite", "Hacker News", "NPR Text", "Wikipedia" };
+static const char *WEB_BM_URLS[4] = {
+    "https://lite.cnn.com/",
+    "https://news.ycombinator.com/",
+    "https://text.npr.org/",
+    "https://en.wikipedia.org/wiki/Main_Page"
+};
+
+static void web_resolve_url(const char *base, const char *href, char *out, size_t out_sz) {
+    if (strncmp(href, "http://", 7) == 0 || strncmp(href, "https://", 8) == 0) {
+        snprintf(out, out_sz, "%s", href);
+        return;
+    }
+    if (strncmp(href, "//", 2) == 0) {
+        snprintf(out, out_sz, "https:%s", href);
+        return;
+    }
+    char origin[128] = "https://en.wikipedia.org";
+    const char *p = strstr(base, "://");
+    if (p) {
+        const char *slash = strchr(p + 3, '/');
+        size_t olen = slash ? (size_t)(slash - base) : strlen(base);
+        if (olen >= sizeof(origin)) olen = sizeof(origin) - 1;
+        memcpy(origin, base, olen);
+        origin[olen] = '\0';
+    }
+    if (href[0] == '/') snprintf(out, out_sz, "%s%s", origin, href);
+    else snprintf(out, out_sz, "%s/%s", origin, href);
+}
+
+static void web_decode_entity(const char **pp, char *out, size_t *oi, size_t max_o) {
+    const char *p = *pp;
+    char ch = 0;
+    size_t skip = 0;
+    if (strncmp(p, "&amp;", 5) == 0) { ch = '&'; skip = 5; }
+    else if (strncmp(p, "&lt;", 4) == 0) { ch = '<'; skip = 4; }
+    else if (strncmp(p, "&gt;", 4) == 0) { ch = '>'; skip = 4; }
+    else if (strncmp(p, "&quot;", 6) == 0) { ch = '"'; skip = 6; }
+    else if (strncmp(p, "&#39;", 5) == 0 || strncmp(p, "&apos;", 6) == 0) { ch = '\''; skip = (p[1] == '#') ? 5 : 6; }
+    else if (strncmp(p, "&nbsp;", 6) == 0) { ch = ' '; skip = 6; }
+    else if (strncmp(p, "&#x27;", 6) == 0) { ch = '\''; skip = 6; }
+    if (ch && *oi + 1 < max_o) {
+        out[(*oi)++] = ch;
+        *pp += skip;
+    } else {
+        if (*oi + 1 < max_o) out[(*oi)++] = *p;
+        *pp += 1;
+    }
+}
+
+static void web_parse_html(const char *html, const char *base_url) {
+    g_web_title[0] = '\0';
+    g_web_text[0] = '\0';
+    g_web_link_cnt = 0;
+    g_web_link_sel = 0;
+    g_web_scroll = 0;
+
+    const char *ts = strcasestr(html, "<title");
+    if (ts) {
+        ts = strchr(ts, '>');
+        if (ts) {
+            ts++;
+            const char *te = strcasestr(ts, "</title>");
+            if (te && te > ts) {
+                size_t ti = 0;
+                const char *p = ts;
+                while (p < te && ti + 1 < sizeof(g_web_title)) {
+                    if (*p == '&') web_decode_entity(&p, g_web_title, &ti, sizeof(g_web_title));
+                    else if (*p == '\r' || *p == '\n' || *p == '\t') { g_web_title[ti++] = ' '; p++; }
+                    else g_web_title[ti++] = *p++;
+                }
+                g_web_title[ti] = '\0';
+            }
+        }
+    }
+    if (!g_web_title[0]) snprintf(g_web_title, sizeof(g_web_title), "%s", base_url);
+
+    size_t oi = 0;
+    int in_skip = 0;
+    int last_sp = 1;
+    const char *p = html;
+    while (*p && oi + 4 < MAX_WEB_TEXT) {
+        if (*p == '<') {
+            if (strncasecmp(p, "<script", 7) == 0 || strncasecmp(p, "<style", 6) == 0 || strncasecmp(p, "<noscript", 9) == 0) {
+                in_skip = 1;
+            } else if (strncasecmp(p, "</script", 8) == 0 || strncasecmp(p, "</style", 7) == 0 || strncasecmp(p, "</noscript", 10) == 0) {
+                in_skip = 0;
+            } else if (!in_skip && strncasecmp(p, "<a ", 3) == 0 && g_web_link_cnt < MAX_WEB_LINKS) {
+                const char *gt = strchr(p, '>');
+                const char *hr = strcasestr(p, "href=");
+                if (gt && hr && hr < gt) {
+                    hr += 5;
+                    char q = (*hr == '"' || *hr == '\'') ? *hr++ : 0;
+                    const char *he = q ? strchr(hr, q) : strpbrk(hr, " >");
+                    if (he && he < gt && he > hr) {
+                        char raw_href[220];
+                        size_t hlen = (size_t)(he - hr);
+                        if (hlen >= sizeof(raw_href)) hlen = sizeof(raw_href) - 1;
+                        memcpy(raw_href, hr, hlen);
+                        raw_href[hlen] = '\0';
+                        if (raw_href[0] != '#' && strncasecmp(raw_href, "javascript:", 11) != 0 && strncasecmp(raw_href, "mailto:", 7) != 0) {
+                            const char *ae = strcasestr(gt + 1, "</a>");
+                            if (ae && ae > gt + 1) {
+                                char lbl[72];
+                                size_t li = 0;
+                                const char *lp = gt + 1;
+                                int in_t = 0;
+                                while (lp < ae && li + 1 < sizeof(lbl)) {
+                                    if (*lp == '<') { in_t = 1; lp++; continue; }
+                                    if (*lp == '>') { in_t = 0; lp++; continue; }
+                                    if (in_t) { lp++; continue; }
+                                    if (*lp == '&') web_decode_entity(&lp, lbl, &li, sizeof(lbl));
+                                    else if (*lp == '\r' || *lp == '\n' || *lp == '\t') { if (li > 0 && lbl[li - 1] != ' ') lbl[li++] = ' '; lp++; }
+                                    else lbl[li++] = *lp++;
+                                }
+                                while (li > 0 && lbl[li - 1] == ' ') li--;
+                                lbl[li] = '\0';
+                                if (li >= 2) {
+                                    snprintf(g_web_links[g_web_link_cnt].label, sizeof(g_web_links[0].label), "%s", lbl);
+                                    web_resolve_url(base_url, raw_href, g_web_links[g_web_link_cnt].url, sizeof(g_web_links[0].url));
+                                    g_web_link_cnt++;
+                                }
+                            }
+                        }
+                    }
+                }
+            } else if (!in_skip && (strncasecmp(p, "<p", 2) == 0 || strncasecmp(p, "<br", 3) == 0 || strncasecmp(p, "<li", 3) == 0 || strncasecmp(p, "<h1", 3) == 0 || strncasecmp(p, "<h2", 3) == 0 || strncasecmp(p, "<h3", 3) == 0 || strncasecmp(p, "<div", 4) == 0 || strncasecmp(p, "<tr", 3) == 0)) {
+                if (oi > 0 && g_web_text[oi - 1] != '\n') { g_web_text[oi++] = '\n'; last_sp = 1; }
+            }
+            const char *gt = strchr(p, '>');
+            if (!gt) break;
+            p = gt + 1;
+            continue;
+        }
+        if (in_skip) { p++; continue; }
+        if (*p == '&') {
+            web_decode_entity(&p, g_web_text, &oi, MAX_WEB_TEXT);
+            last_sp = 0;
+        } else if (*p == ' ' || *p == '\t' || *p == '\r' || *p == '\n') {
+            if (!last_sp && oi > 0 && g_web_text[oi - 1] != '\n') { g_web_text[oi++] = ' '; last_sp = 1; }
+            p++;
+        } else if ((unsigned char)*p >= 32 && (unsigned char)*p < 127) {
+            g_web_text[oi++] = *p++;
+            last_sp = 0;
+        } else {
+            p++;
+        }
+    }
+    g_web_text[oi] = '\0';
+    if (oi == 0) snprintf(g_web_text, sizeof(g_web_text), "Page loaded with no readable text.");
+}
+
+static void web_open_url(Framebuffer *fb, const char *url, int push_hist) {
+    if (push_hist && g_web_loaded && g_web_url[0] && g_web_hist_cnt < MAX_WEB_HIST) {
+        snprintf(g_web_hist[g_web_hist_cnt++], sizeof(g_web_hist[0]), "%s", g_web_url);
+    }
+    char target[256];
+    snprintf(target, sizeof(target), "%s", url);
+    snprintf(g_web_url, sizeof(g_web_url), "%s", target);
+    g_web_loaded = 1;
+
+    const Theme *th = &THEMES[g_theme_idx];
+    fb_fill_rrect(fb, 140, 180, 360, 96, 12, th->card);
+    fb_draw_rrect(fb, 140, 180, 360, 96, 12, th->accent);
+    fb_draw_hd_text(fb, &FONT_MD, 164, 198, 312, "Loading Webpage...", th->text);
+    fb_draw_hd_text(fb, &FONT_XS, 164, 228, 312, target, th->accent2);
+    fb_present(fb);
+
+    char cmd[512];
+    snprintf(cmd, sizeof(cmd),
+             "/usr/bin/curl -fsSL --max-time 12 -A 'Mozilla/5.0 (Linux; PocketOS)' '%s' 2>/dev/null", target);
+    FILE *fp = popen(cmd, "r");
+    size_t cap = 262144;
+    char *raw = malloc(cap);
+    if (!fp || !raw) {
+        if (fp) pclose(fp);
+        free(raw);
+        snprintf(g_web_text, sizeof(g_web_text), "Unable to fetch %s. Check Wi-Fi connection.", target);
+        g_web_link_cnt = 0;
+        return;
+    }
+    size_t got = 0;
+    while (got + 1 < cap) {
+        size_t n = fread(raw + got, 1, cap - 1 - got, fp);
+        if (n == 0) break;
+        got += n;
+    }
+    raw[got] = '\0';
+    pclose(fp);
+    if (got == 0) {
+        snprintf(g_web_text, sizeof(g_web_text), "No response from %s. Check Wi-Fi connection.", target);
+        g_web_link_cnt = 0;
+    } else {
+        web_parse_html(raw, target);
+    }
+    free(raw);
+}
+
+static void web_search_or_open(Framebuffer *fb, const char *input) {
+    if (strstr(input, "://") != NULL) {
+        web_open_url(fb, input, 1);
+        return;
+    }
+    if (strchr(input, '.') != NULL && strchr(input, ' ') == NULL) {
+        char full[256];
+        snprintf(full, sizeof(full), "https://%s", input);
+        web_open_url(fb, full, 1);
+        return;
+    }
+    char enc[200];
+    size_t ei = 0;
+    for (size_t i = 0; input[i] && ei + 4 < sizeof(enc); i++) {
+        unsigned char c = (unsigned char)input[i];
+        if ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '-' || c == '_') {
+            enc[ei++] = (char)c;
+        } else if (c == ' ') {
+            enc[ei++] = '+';
+        } else {
+            ei += (size_t)snprintf(enc + ei, sizeof(enc) - ei, "%%%02X", c);
+        }
+    }
+    enc[ei] = '\0';
+    char url[320];
+    snprintf(url, sizeof(url), "https://en.wikipedia.org/w/index.php?search=%s&title=Special:Search&fulltext=1", enc);
+    web_open_url(fb, url, 1);
 }
 
 static void read_battery_status(int *pct_out, int *charging_out);
@@ -2803,6 +3052,29 @@ int main(void) {
                 fb_draw_hd_text(&fb, &FONT_MD, rx + 18, 130, rw - 36, "YouTube Browser", th->accent);
                 fb_draw_hd_wrapped(&fb, &FONT_SM, rx + 18, 166, rw - 36, 360, "Connect to Wi-Fi in System -> Wi-Fi (or use QEMU Ethernet), then press Y to load videos or X to search.", th->dim, 0);
             }
+        } else if (sub == SUB_BROWSER) {
+            draw_ide_chrome(&fb, RAIL_APPS, "U/D: Scroll   L/R: Link   A: Open   B: Back   X: Search/URL   L2/R2: Sites", 1, 0);
+            int mx = 58, mw = fb.width - 70;
+            fb_fill_rrect(&fb, mx, 48, mw, 32, 8, th->card);
+            fb_draw_rrect(&fb, mx, 48, mw, 32, 8, th->border);
+            fb_draw_hd_text(&fb, &FONT_SM, mx + 12, 56, mw - 120, g_web_title, th->text);
+            fb_draw_hd_text(&fb, &FONT_XS, mx + mw - 104, 58, 96, WEB_BM_NAMES[g_web_bm_idx], th->accent2);
+
+            fb_fill_rrect(&fb, mx, 86, mw, 296, 8, th->panel);
+            fb_draw_rrect(&fb, mx, 86, mw, 296, 8, th->border);
+            fb_draw_hd_wrapped(&fb, &FONT_SM, mx + 12, 94, mw - 24, 374, g_web_text, th->text, g_web_scroll);
+
+            fb_fill_rrect(&fb, mx, 388, mw, 60, 8, th->card);
+            fb_draw_rrect(&fb, mx, 388, mw, 60, 8, th->accent);
+            if (g_web_link_cnt > 0) {
+                char lhdr[48];
+                snprintf(lhdr, sizeof(lhdr), "LINK %d / %d  (A: Open)", g_web_link_sel + 1, g_web_link_cnt);
+                fb_draw_hd_text(&fb, &FONT_XS, mx + 12, 394, mw - 24, lhdr, th->accent2);
+                fb_draw_hd_text(&fb, &FONT_SM, mx + 12, 412, mw - 24, g_web_links[g_web_link_sel].label, th->text);
+                fb_draw_hd_text(&fb, &FONT_XS, mx + 12, 430, mw - 24, g_web_links[g_web_link_sel].url, th->dim);
+            } else {
+                fb_draw_hd_text(&fb, &FONT_SM, mx + 12, 408, mw - 24, "Press X to search or type a URL, or L2/R2 to switch sites.", th->dim);
+            }
         } else if (sub == SUB_FILES) {
             draw_ide_chrome(&fb, RAIL_SYS,
                             "Up/Down: Select File   Y: Refresh   HOME: Exit", 0, 1);
@@ -2929,14 +3201,17 @@ int main(void) {
             fb_draw_hd_text(&fb, &FONT_SM, rx + 32, ly + lh - 40, 144, gbtn[cursor], th->bg);
         } else if (rail == RAIL_APPS) {
             draw_ide_chrome(&fb, RAIL_APPS, "Up/Down: Select App   A: Open App   L1/R1: View", 1, 0);
-            const char *apps[3] = { "Game of Life", "Input Tester", "YouTube" };
-            const char *tags[3] = { "Simulation", "Hardware", "Video & Media" };
-            const char *desc[3] = {
+            const char *apps[4] = { "Game of Life", "Input Tester", "YouTube", "Web Browser" };
+            const char *tags[4] = { "Simulation", "Hardware", "Video & Media", "Internet" };
+            const char *desc[4] = {
                 "Conway's Game of Life cellular automaton running natively on /dev/fb0 with Gosper Glider Gun.",
                 "Verify every Retroid Pocket 2 hardware button, both analog sticks, volume keys, and power key.",
-                "Search and play live YouTube videos directly on PocketOS over Wi-Fi or QEMU Ethernet."
+                "Search and play live YouTube videos directly on PocketOS over Wi-Fi or QEMU Ethernet.",
+                "Lightweight native web browser and search reader with clickable links, history, and quick news bookmarks."
             };
-            const int app_count = 3;
+            const uint8_t *aicons[4] = { HD_APP_ICONS[0], HD_APP_ICONS[1], HD_APP_ICONS[2], HD_SYS_ICONS[0] };
+            const int app_count = 4;
+            if (cursor < 0 || cursor >= app_count) cursor = 0;
             int lx = 58, lw = 218, ly = 50, lh = 398;
             fb_fill_rrect(&fb, lx, ly, lw, lh, 10, th->panel);
             fb_draw_rrect(&fb, lx, ly, lw, lh, 10, th->border);
@@ -2952,7 +3227,7 @@ int main(void) {
                     fb_blit_rgba(&fb, lx + 16, ry + 13, YT_LOGO_28_W, YT_LOGO_28_H, YT_LOGO_28_RGBA);
                 } else {
                     fb_fill_rrect(&fb, lx + 15, ry + 8, 30, 30, 7, sel ? th->accent : th->panel);
-                    fb_blit_alpha(&fb, lx + 19, ry + 12, HD_ICON_SZ, HD_ICON_SZ, HD_APP_ICONS[idx], sel ? th->bg : th->text);
+                    fb_blit_alpha(&fb, lx + 19, ry + 12, HD_ICON_SZ, HD_ICON_SZ, aicons[idx], sel ? th->bg : th->text);
                 }
                 fb_draw_hd_text(&fb, &FONT_SM, lx + 54, ry + 9, lw - 70, apps[idx], sel ? th->text : th->dim);
                 fb_draw_hd_text(&fb, &FONT_XS, lx + 54, ry + 27, lw - 70, tags[idx], sel ? th->accent2 : th->dim);
@@ -2967,7 +3242,7 @@ int main(void) {
                 fb_blit_rgba(&fb, rx + (rw - YT_LOGO_64_W) / 2, ly + 52, YT_LOGO_64_W, YT_LOGO_64_H, YT_LOGO_64_RGBA);
             } else {
                 fb_fill_rrect(&fb, rx + (rw - 58) / 2, ly + 46, 58, 58, 14, th->accent);
-                fb_blit_alpha(&fb, rx + (rw - HD_ICON_SZ) / 2, ly + 64, HD_ICON_SZ, HD_ICON_SZ, HD_APP_ICONS[cursor], th->bg);
+                fb_blit_alpha(&fb, rx + (rw - HD_ICON_SZ) / 2, ly + 64, HD_ICON_SZ, HD_ICON_SZ, aicons[cursor], th->bg);
             }
             fb_draw_hd_text(&fb, &FONT_LG, rx + 18, ly + 152, rw - 36, apps[cursor], th->text);
             fb_draw_hd_text(&fb, &FONT_XS, rx + 18, ly + 180, rw - 36, tags[cursor], th->accent2);
@@ -3125,7 +3400,7 @@ int main(void) {
             } else if (b == UI_B) {
                 size_t len = strlen(g_custom_prompt);
                 if (len > 0) g_custom_prompt[len - 1] = '\0';
-                else sub = (g_osk_mode == OSK_WIFI_PASS) ? SUB_WIFI : (g_osk_mode == OSK_YT_SEARCH ? SUB_YOUTUBE : SUB_NONE);
+                else sub = (g_osk_mode == OSK_WIFI_PASS) ? SUB_WIFI : (g_osk_mode == OSK_YT_SEARCH ? SUB_YOUTUBE : (g_osk_mode == OSK_BROWSER ? SUB_BROWSER : SUB_NONE));
             } else if (b == UI_START && g_custom_prompt[0] != '\0') {
                 if (g_osk_mode == OSK_WIFI_PASS) {
                     sub = SUB_WIFI;
@@ -3133,6 +3408,9 @@ int main(void) {
                 } else if (g_osk_mode == OSK_YT_SEARCH) {
                     sub = SUB_YOUTUBE;
                     yt_search(&fb, in_fds, in_cnt, g_custom_prompt);
+                } else if (g_osk_mode == OSK_BROWSER) {
+                    sub = SUB_BROWSER;
+                    web_search_or_open(&fb, g_custom_prompt);
                 } else {
                     sub = SUB_NONE;
                     focus_main = 1;
@@ -3202,6 +3480,26 @@ int main(void) {
                         yt_load_thumb(g_yt[g_yt_cursor].id);
                     }
                 }
+            }
+        } else if (sub == SUB_BROWSER) {
+            if (b == UI_UP && g_web_scroll > 0) g_web_scroll--;
+            else if (b == UI_DOWN) g_web_scroll++;
+            else if (b == UI_LEFT && g_web_link_cnt > 0) g_web_link_sel = (g_web_link_sel + g_web_link_cnt - 1) % g_web_link_cnt;
+            else if (b == UI_RIGHT && g_web_link_cnt > 0) g_web_link_sel = (g_web_link_sel + 1) % g_web_link_cnt;
+            else if (b == UI_A && g_web_link_cnt > 0) web_open_url(&fb, g_web_links[g_web_link_sel].url, 1);
+            else if (b == UI_B && g_web_hist_cnt > 0) web_open_url(&fb, g_web_hist[--g_web_hist_cnt], 0);
+            else if (b == UI_Y) web_open_url(&fb, g_web_url, 0);
+            else if (b == UI_L2) {
+                g_web_bm_idx = (g_web_bm_idx + 3) % 4;
+                web_open_url(&fb, WEB_BM_URLS[g_web_bm_idx], 1);
+            } else if (b == UI_R2) {
+                g_web_bm_idx = (g_web_bm_idx + 1) % 4;
+                web_open_url(&fb, WEB_BM_URLS[g_web_bm_idx], 1);
+            } else if (b == UI_X || b == UI_SELECT) {
+                g_osk_mode = OSK_BROWSER;
+                g_custom_prompt[0] = '\0';
+                g_osk_r = 1; g_osk_c = 0;
+                sub = SUB_AI_OSK;
             }
         } else if (sub == SUB_FILES) {
             if (b == UI_Y) scan_files();
@@ -3290,8 +3588,8 @@ int main(void) {
                 }
             }
         } else if (rail == RAIL_APPS) {
-            if (b == UI_LEFT || b == UI_UP) cursor = (cursor + 2) % 3;
-            else if (b == UI_RIGHT || b == UI_DOWN) cursor = (cursor + 1) % 3;
+            if (b == UI_LEFT || b == UI_UP) cursor = (cursor + 3) % 4;
+            else if (b == UI_RIGHT || b == UI_DOWN) cursor = (cursor + 1) % 4;
             else if (b == UI_A || b == UI_START) {
                 if (cursor == 0) {
                     if (gol_population() == 0) { gol_clear(); gol_spawn_gun(2, 2); }
@@ -3299,9 +3597,12 @@ int main(void) {
                     sub = SUB_GOL;
                 } else if (cursor == 1) {
                     sub = SUB_INPUT_TEST;
-                } else {
+                } else if (cursor == 2) {
                     sub = SUB_YOUTUBE;
                     if (g_yt_count == 0) yt_search(&fb, in_fds, in_cnt, g_yt_query);
+                } else {
+                    sub = SUB_BROWSER;
+                    if (!g_web_loaded) web_open_url(&fb, WEB_BM_URLS[g_web_bm_idx], 0);
                 }
             }
         } else if (rail == RAIL_SYS) {
