@@ -37,7 +37,7 @@ docker run --rm --platform=linux/arm/v7 \
     echo "--- [2/4] Compiling pocket-ui (static ARMv7 framebuffer UI) ---"
     gcc -static -O2 -Wall -Wextra \
       -mcpu=cortex-a7 -mfpu=neon-vfpv4 -mfloat-abi=hard \
-      /work/ui/pocket_ui.c -o /work/build/pocket-ui
+      /work/ui/pocket_ui.c -lm -o /work/build/pocket-ui
     strip /work/build/pocket-ui
 
     echo "--- [3/4] Building initramfs.cpio.gz ---"

@@ -1,0 +1,160 @@
+#!/usr/bin/env python3
+import math
+import sys
+from PIL import Image, ImageDraw, ImageFont
+
+FONT_MED = "/Users/tiwen/Library/Fonts/JetBrainsMono-Medium.ttf"
+FONT_BOLD = "/Users/tiwen/Library/Fonts/JetBrainsMono-SemiBold.ttf"
+LOGO_PATH = sys.argv[1]
+OUT_LOGO_H = sys.argv[2]
+OUT_FONT_H = sys.argv[3]
+OUT_ICONS_H = sys.argv[4]
+
+
+def emit_logo(img_path, out_h):
+    src = Image.open(img_path).convert("RGBA")
+    lines = ["#ifndef AGY_LOGO_H", "#define AGY_LOGO_H", "#include <stdint.h>"]
+    for sz in (24, 44):
+        im = src.resize((sz, sz), Image.Resampling.LANCZOS)
+        raw = im.tobytes()
+        lines.append(f"static const int AGY_LOGO_{sz}_W = {sz};")
+        lines.append(f"static const int AGY_LOGO_{sz}_H = {sz};")
+        lines.append(f"static const uint8_t AGY_LOGO_{sz}_RGBA[{len(raw)}] = {{")
+        for i in range(0, len(raw), 16):
+            chunk = ",".join(str(b) for b in raw[i:i + 16])
+            lines.append(f"  {chunk},")
+        lines.append("};")
+    lines.append("#endif")
+    open(out_h, "w").write("\n".join(lines) + "\n")
+
+
+def bake_font_size(font_path, px, prefix):
+    font = ImageFont.truetype(font_path, px)
+    ascent, descent = font.getmetrics()
+    line_h = ascent + descent + 3
+    glyphs = []
+    bitmap = bytearray()
+    for code in range(32, 127):
+        ch = chr(code)
+        adv = int(round(font.getlength(ch)))
+        bbox = font.getbbox(ch)
+        if not bbox or bbox[2] <= bbox[0] or bbox[3] <= bbox[1]:
+            glyphs.append((0, 0, 0, 0, adv, 0))
+            continue
+        x0, y0, x1, y1 = bbox
+        gw, gh = x1 - x0, y1 - y0
+        im = Image.new("L", (gw, gh), 0)
+        draw = ImageDraw.Draw(im)
+        draw.text((-x0, -y0), ch, fill=255, font=font)
+        off = len(bitmap)
+        raw = bytes(int(round(pow(b / 255.0, 0.75) * 255.0)) if b > 0 else 0 for b in im.tobytes())
+        bitmap.extend(raw)
+        glyphs.append((gw, gh, x0, y0, adv, off))
+
+    lines = [
+        f"static const int {prefix}_LINE_H = {line_h};",
+        f"static const HdGlyph {prefix}_GLYPHS[95] = {{",
+    ]
+    for g in glyphs:
+        lines.append(f"  {{{g[0]}, {g[1]}, {g[2]}, {g[3]}, {g[4]}, {g[5]}}},")
+    lines.append("};")
+    lines.append(f"static const uint8_t {prefix}_BITMAP[{len(bitmap)}] = {{")
+    for i in range(0, len(bitmap), 24):
+        chunk = ",".join(str(b) for b in bitmap[i:i + 24])
+        lines.append(f"  {chunk},")
+    lines.append("};")
+    lines.append(f"static const HdFont {prefix} = {{ {prefix}_LINE_H, {prefix}_GLYPHS, {prefix}_BITMAP }};")
+    return lines
+
+
+def emit_fonts(out_h):
+    lines = [
+        "#ifndef HD_FONT_H",
+        "#define HD_FONT_H",
+        "#include <stdint.h>",
+        "typedef struct { uint8_t w, h; int8_t xoff, yoff; uint8_t adv; uint32_t off; } HdGlyph;",
+        "typedef struct { int line_h; const HdGlyph *glyphs; const uint8_t *bitmap; } HdFont;",
+    ]
+    for path, px, name in ((FONT_MED, 12, "FONT_SM"), (FONT_MED, 15, "FONT_MD"), (FONT_BOLD, 20, "FONT_LG")):
+        lines.extend(bake_font_size(path, px, name))
+    lines.append("#endif")
+    open(out_h, "w").write("\n".join(lines) + "\n")
+
+
+def render_icon(draw_fn, out_sz=22):
+    ss = 4
+    s = out_sz * ss
+    im = Image.new("L", (s, s), 0)
+    d = ImageDraw.Draw(im)
+    draw_fn(d, s)
+    return im.resize((out_sz, out_sz), Image.Resampling.LANCZOS).tobytes()
+
+
+def icon_home(d, s):
+    w = 7
+    d.line([(12, 42), (44, 14), (76, 42)], fill=255, width=w, joint="curve")
+    d.line([(20, 36), (20, 74), (68, 74), (68, 36)], fill=255, width=w, joint="curve")
+    d.rounded_rectangle([36, 50, 52, 74], radius=3, outline=255, width=6)
+
+
+def icon_model(d, s):
+    w = 6
+    pts_top = [(44, 12), (74, 28), (44, 44), (14, 28)]
+    d.polygon(pts_top, outline=255, width=w)
+    d.line([(14, 28), (14, 60), (44, 76), (74, 60), (74, 28)], fill=255, width=w, joint="curve")
+    d.line([(44, 44), (44, 76)], fill=255, width=w)
+
+
+def icon_files(d, s):
+    w = 6
+    d.rounded_rectangle([12, 22, 76, 72], radius=8, outline=255, width=w)
+    d.polygon([(12, 24), (12, 16), (38, 16), (46, 24)], fill=255)
+    d.line([(14, 34), (74, 34)], fill=255, width=5)
+
+
+def icon_apps(d, s):
+    w = 6
+    d.rounded_rectangle([14, 14, 40, 40], radius=7, outline=255, width=w)
+    d.rounded_rectangle([48, 14, 74, 40], radius=7, outline=255, width=w)
+    d.rounded_rectangle([14, 48, 40, 74], radius=7, outline=255, width=w)
+    d.rounded_rectangle([48, 48, 74, 74], radius=7, outline=255, width=w)
+
+
+def icon_sys(d, s):
+    cx, cy = s // 2, s // 2
+    for i in range(8):
+        ang = i * math.pi / 4.0
+        x0 = cx + int(math.cos(ang) * 20)
+        y0 = cy + int(math.sin(ang) * 20)
+        x1 = cx + int(math.cos(ang) * 32)
+        y1 = cy + int(math.sin(ang) * 32)
+        d.line([(x0, y0), (x1, y1)], fill=255, width=9)
+    d.ellipse([cx - 23, cy - 23, cx + 23, cy + 23], outline=255, width=9)
+    d.ellipse([cx - 10, cy - 10, cx + 10, cy + 10], fill=0)
+
+
+def emit_icons(out_h):
+    icons = [
+        ("ICON_HOME", icon_home),
+        ("ICON_MODEL", icon_model),
+        ("ICON_FILES", icon_files),
+        ("ICON_APPS", icon_apps),
+        ("ICON_SYS", icon_sys),
+    ]
+    lines = ["#ifndef HD_ICONS_H", "#define HD_ICONS_H", "#include <stdint.h>", "#define HD_ICON_SZ 22"]
+    for name, fn in icons:
+        raw = render_icon(fn, 22)
+        lines.append(f"static const uint8_t {name}[{len(raw)}] = {{")
+        for i in range(0, len(raw), 22):
+            chunk = ",".join(str(b) for b in raw[i:i + 22])
+            lines.append(f"  {chunk},")
+        lines.append("};")
+    lines.append("static const uint8_t *HD_RAIL_ICONS[5] = { ICON_HOME, ICON_MODEL, ICON_FILES, ICON_APPS, ICON_SYS };")
+    lines.append("#endif")
+    open(out_h, "w").write("\n".join(lines) + "\n")
+
+
+emit_logo(LOGO_PATH, OUT_LOGO_H)
+emit_fonts(OUT_FONT_H)
+emit_icons(OUT_ICONS_H)
+print("Generated", OUT_LOGO_H, OUT_FONT_H, OUT_ICONS_H)
