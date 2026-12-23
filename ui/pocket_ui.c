@@ -178,13 +178,13 @@ static YtVideo g_yt[MAX_YT];
 static int g_yt_count = 0;
 static int g_yt_cursor = 0;
 static int g_yt_autoloaded = 0;
-static char g_yt_query[96] = "trending today";
+static char g_yt_query[96] = "top tech news today";
 static char g_yt_status[96] = "Press Y to load videos";
 static const char *YT_PRESETS[8] = {
-    "trending today",
-    "popular today",
+    "top tech news today",
+    "popular videos USA",
     "retroid pocket 2",
-    "nature wildlife",
+    "nature wildlife 4k",
     "retro gaming",
     "space nasa",
     "lofi hip hop",
@@ -1379,7 +1379,7 @@ static void yt_search(Framebuffer *fb, int in_fds[MAX_EVENTS], int in_cnt, const
 
     char body[512];
     snprintf(body, sizeof(body),
-             "{\"query\":\"%s\",\"context\":{\"client\":{\"clientName\":\"WEB\",\"clientVersion\":\"2.20250213.05.00\",\"hl\":\"en\",\"gl\":\"US\"}}}",
+             "{\"query\":\"%s\",\"context\":{\"client\":{\"clientName\":\"WEB\",\"clientVersion\":\"2.20250213.05.00\",\"hl\":\"en\",\"gl\":\"US\",\"timeZone\":\"America/Los_Angeles\"}}}",
              qsafe);
     unlink("/tmp/yt_search.html");
 
@@ -1390,6 +1390,7 @@ static void yt_search(Framebuffer *fb, int in_fds[MAX_EVENTS], int in_cnt, const
         if (devnull >= 0) { dup2(devnull, STDOUT_FILENO); dup2(devnull, STDERR_FILENO); close(devnull); }
         execl("/usr/bin/curl", "curl", "-fsSL", "--max-time", "12",
               "-X", "POST", "-H", "Content-Type: application/json",
+              "-H", "Accept-Language: en-US,en;q=0.9",
               "-d", body, "-o", "/tmp/yt_search.html",
               "https://www.youtube.com/youtubei/v1/search?prettyPrint=false", (char *)NULL);
         _exit(127);
