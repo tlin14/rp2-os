@@ -1247,10 +1247,33 @@ static void run_llm_prompt(Framebuffer *fb, const char *prompt, int cursor, int 
     if (!got_first) snprintf(g_chat_output, sizeof(g_chat_output), "(Stopped or empty response)");
 }
 
+static void play_boot_splash(Framebuffer *fb) {
+    const Theme *th = &THEMES[g_theme_idx];
+    const int bar_w = 180;
+    const int bx = (fb->width - bar_w) / 2;
+    const int by = 342;
+    const char *title = "Antigravity";
+    int tw = hd_text_width(&FONT_LG, title);
+
+    for (int f = 0; f <= 24; f++) {
+        fb_fill_rect_rgb(fb, 0, 0, fb->width, fb->height, th->bg);
+        fb_blit_rgba(fb, (fb->width - AGY_LOGO_44_W) / 2, 168, AGY_LOGO_44_W, AGY_LOGO_44_H, AGY_LOGO_44_RGBA);
+        fb_draw_hd_text(fb, &FONT_LG, (fb->width - tw) / 2, 232, 300, title, th->text);
+        draw_thinking_dots(fb, (fb->width - 12) / 2, 290, f / 2, th->accent, th->border);
+        fb_fill_rrect(fb, bx, by, bar_w, 6, 3, th->card);
+        int fill = (bar_w * f) / 24;
+        if (fill < 8) fill = 8;
+        fb_fill_rrect(fb, bx, by, fill, 6, 3, th->accent);
+        fb_present(fb);
+        usleep(35000);
+    }
+}
+
 int main(void) {
     srand((unsigned int)time(NULL) ^ (unsigned int)getpid());
     Framebuffer fb;
     fb_init(&fb);
+    play_boot_splash(&fb);
     open_retroid_input();
     int in_fds[MAX_EVENTS];
     int in_cnt = open_input_devices(in_fds);
