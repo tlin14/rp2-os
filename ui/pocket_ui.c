@@ -1278,6 +1278,37 @@ static int extract_json_field(const char *src, const char *key, char *dst, size_
     return i > 0;
 }
 
+#define YT_THUMB_W 272
+#define YT_THUMB_H 153
+static uint8_t g_yt_thumb_rgba[YT_THUMB_W * YT_THUMB_H * 4];
+static char g_yt_thumb_id[20] = "";
+static int g_yt_thumb_ready = 0;
+
+static void yt_load_thumb(const char *video_id) {
+    if (!video_id || video_id[0] == '\0') { g_yt_thumb_ready = 0; return; }
+    if (g_yt_thumb_ready && strcmp(g_yt_thumb_id, video_id) == 0) return;
+    snprintf(g_yt_thumb_id, sizeof(g_yt_thumb_id), "%s", video_id);
+    g_yt_thumb_ready = 0;
+
+    char path[64];
+    snprintf(path, sizeof(path), "/tmp/yt_%s.rgba", video_id);
+    struct stat st;
+    const size_t expected = (size_t)YT_THUMB_W * (size_t)YT_THUMB_H * 4;
+    if (stat(path, &st) != 0 || (size_t)st.st_size != expected) {
+        char cmd[512];
+        snprintf(cmd, sizeof(cmd),
+                 "/usr/bin/curl -fsSL --max-time 6 'https://i.ytimg.com/vi/%s/mqdefault.jpg' 2>/dev/null | "
+                 "/usr/bin/ffmpeg -nostdin -loglevel quiet -i pipe:0 -vf 'scale=%d:%d' -pix_fmt rgba -f rawvideo -frames:v 1 '%s' 2>/dev/null",
+                 video_id, YT_THUMB_W, YT_THUMB_H, path);
+        (void)system(cmd);
+    }
+    FILE *f = fopen(path, "rb");
+    if (!f) return;
+    size_t n = fread(g_yt_thumb_rgba, 1, expected, f);
+    fclose(f);
+    if (n == expected) g_yt_thumb_ready = 1;
+}
+
 static void yt_search(const char *query) {
     snprintf(g_yt_query, sizeof(g_yt_query), "%s", query);
     g_yt_count = 0;
@@ -1344,8 +1375,13 @@ static void yt_search(const char *query) {
         g_yt_count++;
     }
     free(html);
-    if (g_yt_count > 0) snprintf(g_yt_status, sizeof(g_yt_status), "%d videos loaded", g_yt_count);
-    else snprintf(g_yt_status, sizeof(g_yt_status), "No videos parsed for '%s'", query);
+    if (g_yt_count > 0) {
+        snprintf(g_yt_status, sizeof(g_yt_status), "%d videos", g_yt_count);
+        yt_load_thumb(g_yt[0].id);
+    } else {
+        g_yt_thumb_ready = 0;
+        snprintf(g_yt_status, sizeof(g_yt_status), "No videos parsed for '%s'", query);
+    }
 }
 
 static int extract_url_after(const char *pos, char *dst, size_t dst_sz) {
@@ -2174,8 +2210,10 @@ int main(void) {
             char hdr[128];
             snprintf(hdr, sizeof(hdr), "%s", g_yt_query);
             fb_blit_rgba(&fb, mx + 12, 57, YT_LOGO_28_W, YT_LOGO_28_H, YT_LOGO_28_RGBA);
-            fb_draw_hd_text(&fb, &FONT_SM, mx + 48, 59, mw - 194, hdr, th->text);
-            fb_draw_hd_text(&fb, &FONT_XS, mx + mw - 140, 61, 130, g_yt_status, th->accent2);
+            fb_draw_hd_text(&fb, &FONT_SM, mx + 48, 59, mw - 230, hdr, th->text);
+            fb_draw_hd_text(&fb, &FONT_XS, mx + mw - 178, 61, 76, g_yt_status, th->dim);
+            fb_fill_rrect(&fb, mx + mw - 96, 54, 88, 26, 7, th->accent);
+            fb_draw_hd_text(&fb, &FONT_XS, mx + mw - 84, 61, 70, "X: Search", th->bg);
 
             int lw = 250;
             fb_fill_rrect(&fb, mx, 96, lw, 352, 10, th->panel);
@@ -2203,18 +2241,25 @@ int main(void) {
             fb_draw_rrect(&fb, rx, 96, rw, 352, 10, th->border);
             if (g_yt_count > 0) {
                 YtVideo *v = &g_yt[g_yt_cursor];
-                fb_fill_rrect(&fb, rx + 14, 110, rw - 28, 108, 10, th->bg);
-                fb_draw_rrect(&fb, rx + 14, 110, rw - 28, 108, 10, th->border);
-                fb_blit_rgba(&fb, rx + (rw - YT_LOGO_64_W) / 2, 141, YT_LOGO_64_W, YT_LOGO_64_H, YT_LOGO_64_RGBA);
-                fb_draw_hd_wrapped(&fb, &FONT_MD, rx + 14, 232, rw - 28, 316, v->title, th->text, 0);
+                int tx = rx + (rw - YT_THUMB_W) / 2;
+                int ty = 106;
+                fb_fill_rrect(&fb, tx - 2, ty - 2, YT_THUMB_W + 4, YT_THUMB_H + 4, 8, th->bg);
+                if (g_yt_thumb_ready && strcmp(g_yt_thumb_id, v->id) == 0) {
+                    fb_blit_rgba(&fb, tx, ty, YT_THUMB_W, YT_THUMB_H, g_yt_thumb_rgba);
+                    fb_blit_rgba(&fb, tx + YT_THUMB_W - YT_LOGO_28_W - 8, ty + YT_THUMB_H - YT_LOGO_28_H - 8, YT_LOGO_28_W, YT_LOGO_28_H, YT_LOGO_28_RGBA);
+                } else {
+                    fb_blit_rgba(&fb, rx + (rw - YT_LOGO_64_W) / 2, ty + 54, YT_LOGO_64_W, YT_LOGO_64_H, YT_LOGO_64_RGBA);
+                }
+                fb_draw_rrect(&fb, tx - 2, ty - 2, YT_THUMB_W + 4, YT_THUMB_H + 4, 8, th->border);
+                fb_draw_hd_wrapped(&fb, &FONT_MD, rx + 14, 270, rw - 28, 336, v->title, th->text, 0);
                 char line[128];
                 snprintf(line, sizeof(line), "Channel:   %s", v->channel);
-                fb_draw_hd_text(&fb, &FONT_SM, rx + 14, 326, rw - 28, line, th->accent2);
+                fb_draw_hd_text(&fb, &FONT_SM, rx + 14, 344, rw - 28, line, th->accent2);
                 snprintf(line, sizeof(line), "Duration:  %s   |   %s", v->duration, v->views);
-                fb_draw_hd_text(&fb, &FONT_SM, rx + 14, 352, rw - 28, line, th->ok);
+                fb_draw_hd_text(&fb, &FONT_SM, rx + 14, 368, rw - 28, line, th->ok);
                 snprintf(line, sizeof(line), "https://youtu.be/%s", v->id);
-                fb_draw_hd_text(&fb, &FONT_XS, rx + 14, 386, rw - 28, line, th->dim);
-                fb_draw_hd_text(&fb, &FONT_XS, rx + 14, 418, rw - 28, "A: Play Video   |   START: Random Video", th->accent2);
+                fb_draw_hd_text(&fb, &FONT_XS, rx + 14, 394, rw - 28, line, th->dim);
+                fb_draw_hd_text(&fb, &FONT_XS, rx + 14, 420, rw - 28, "A: Play   |   START: Random   |   X: Search", th->accent2);
             } else {
                 fb_draw_hd_text(&fb, &FONT_MD, rx + 18, 130, rw - 36, "YouTube Browser", th->accent);
                 fb_draw_hd_wrapped(&fb, &FONT_SM, rx + 18, 166, rw - 36, 360, "Connect to Wi-Fi in System -> Wi-Fi (or use QEMU Ethernet), then press Y to load videos or X to search.", th->dim, 0);
@@ -2500,10 +2545,10 @@ int main(void) {
         } else if (sub == SUB_YOUTUBE) {
             if (b == UI_B) sub = SUB_NONE;
             else if (b == UI_Y) yt_search(g_yt_query);
-            else if (b == UI_X) {
+            else if (b == UI_X || b == UI_SELECT) {
                 g_osk_mode = OSK_YT_SEARCH;
                 g_custom_prompt[0] = '\0';
-                g_osk_r = -1; g_osk_sug_idx = 0;
+                g_osk_r = 1; g_osk_c = 0;
                 sub = SUB_AI_OSK;
             } else if (b == UI_L2) {
                 g_yt_preset_idx = (g_yt_preset_idx + YT_PRESET_COUNT - 1) % YT_PRESET_COUNT;
@@ -2523,9 +2568,13 @@ int main(void) {
                     if (!yt_play_video(&fb, in_fds, in_cnt, &g_yt[g_yt_cursor])) break;
                 }
             } else if (g_yt_count > 0) {
-                if (b == UI_UP) g_yt_cursor = (g_yt_cursor + g_yt_count - 1) % g_yt_count;
-                else if (b == UI_DOWN) g_yt_cursor = (g_yt_cursor + 1) % g_yt_count;
-                else if (b == UI_A) {
+                if (b == UI_UP) {
+                    g_yt_cursor = (g_yt_cursor + g_yt_count - 1) % g_yt_count;
+                    yt_load_thumb(g_yt[g_yt_cursor].id);
+                } else if (b == UI_DOWN) {
+                    g_yt_cursor = (g_yt_cursor + 1) % g_yt_count;
+                    yt_load_thumb(g_yt[g_yt_cursor].id);
+                } else if (b == UI_A) {
                     while (yt_play_video(&fb, in_fds, in_cnt, &g_yt[g_yt_cursor])) {
                         int idx = rand() % g_yt_count;
                         if (g_yt_count > 1 && idx == g_yt_cursor) idx = (idx + 1) % g_yt_count;
