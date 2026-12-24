@@ -8,12 +8,12 @@ All notable changes to PocketOS for the Retroid Pocket 2 (2020) are documented i
 - **Native Bluetooth stack (`rp2-bt`):** Built a 189 KB static ARMv7 BTstack daemon ([os/src/rp2_bt/rp2_bt.c](os/src/rp2_bt/rp2_bt.c), [scripts/build_bt.sh](scripts/build_bt.sh)) running directly on `/dev/stpbt` with `0%` idle CPU.
 - **Bluetooth System UI:** Added **System -> Bluetooth** in [ui/pocket_ui.c](ui/pocket_ui.c) to scan (`Y`), connect (`A`), and disconnect (`X`) nearby controllers and audio devices.
 - **Bluetooth controllers and audio:** Added Classic HID Host forwarding through `/dev/uhid` (with gamepad mapping in [engine/rp2_retro.c](engine/rp2_retro.c)) and A2DP Source + SBC stereo audio routing via `/tmp/rp2_bt_audio` for games and YouTube.
-- **Native Web Browser app:** Added a lightweight HTTPS reader and search client in **Apps** with clickable links, history stack, on-screen keyboard search/URL entry, and quick bookmarks (CNN Lite, Hacker News, NPR Text, Wikipedia).
+- **Native Google app:** Replaced Web Browser with a mobile-style **Google** app ([scripts/gen_google_logo.py](scripts/gen_google_logo.py), [ui/google_logo.h](ui/google_logo.h), [ui/pocket_ui.c](ui/pocket_ui.c)) featuring a pill search bar, live Google News Discover topic feeds (`Discover`, `Tech`, `Science`, `Sports`, `Business`), Search Results (`All`, `News`, `Wiki`), Knowledge Panels, and a clean article reader.
 - **Built-in NES games:** Bundled four classic NES ROMs (Tetris, Contra, The Legend of Kage, Circus Charlie) directly into `rootfs.ext4` at `/usr/share/roms/nes/` with real captured preview screenshots.
 - **Documentation:** Updated [README.md](README.md) with an open-source overview, controls reference, and build/deploy guide.
 
 ### Changed
-- **Apps order:** Reordered **Apps** so **Web Browser** and **YouTube** appear at the top of the list.
+- **Apps order:** Reordered **Apps** so **Google** and **YouTube** appear at the top of the list.
 
 ### Fixed
 - **Game audio:** Replaced the `aplay` pipe in [engine/rp2_retro.c](engine/rp2_retro.c) with direct `libasound.so.2` blocking ALSA output at each core's native sample rate.

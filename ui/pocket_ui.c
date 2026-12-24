@@ -25,6 +25,7 @@
 #include "circus_screens.h"
 #include "contra_screens.h"
 #include "emerald_screens.h"
+#include "google_logo.h"
 #include "hd_font.h"
 #include "hd_icons.h"
 #include "kage_screens.h"
@@ -155,7 +156,7 @@ typedef enum {
     SUB_WIFI,
     SUB_BT,
     SUB_YOUTUBE,
-    SUB_BROWSER,
+    SUB_GOOGLE,
     SUB_FILES
 } SubView;
 
@@ -163,7 +164,7 @@ typedef enum {
     OSK_CHAT = 0,
     OSK_WIFI_PASS,
     OSK_YT_SEARCH,
-    OSK_BROWSER
+    OSK_GOOGLE
 } OskMode;
 
 static OskMode g_osk_mode = OSK_CHAT;
@@ -1072,33 +1073,124 @@ static void bt_refresh_state(void) {
     if (g_bt_cursor >= g_bt_count) g_bt_cursor = (g_bt_count > 0) ? (g_bt_count - 1) : 0;
 }
 
-#define MAX_WEB_LINKS 64
-#define MAX_WEB_HIST  16
-#define MAX_WEB_TEXT  24576
+#define MAX_WEB_LINKS  48
+#define MAX_WEB_HIST   12
+#define MAX_WEB_TEXT   24576
+#define MAX_GOOG_ITEMS 16
+
+typedef enum {
+    GOOG_HOME = 0,
+    GOOG_RESULTS = 1,
+    GOOG_READER = 2
+} GoogView;
+
+typedef enum {
+    GITEM_NEWS = 0,
+    GITEM_WIKI = 1,
+    GITEM_WEB = 2
+} GoogItemKind;
 
 typedef struct {
     char label[72];
     char url[256];
 } WebLink;
 
-static char g_web_url[256] = "https://lite.cnn.com/";
-static char g_web_title[80] = "PocketOS Web Browser";
+typedef struct {
+    GoogItemKind kind;
+    char title[120];
+    char source[56];
+    char date[32];
+    char snippet[220];
+    char target[256];
+    char related[640];
+} GoogItem;
+
+static GoogView g_goog_view = GOOG_HOME;
+static GoogView g_goog_prev_view = GOOG_HOME;
+static char g_goog_query[128] = "";
+static int g_goog_topic_idx = 0;
+static int g_goog_tab_idx = 0;
+static int g_goog_loaded = 0;
+
+static GoogItem g_goog_feed[MAX_GOOG_ITEMS];
+static int g_goog_feed_cnt = 0;
+static int g_goog_feed_sel = -1;
+
+static GoogItem g_goog_wiki_res[MAX_GOOG_ITEMS];
+static int g_goog_wiki_cnt = 0;
+static GoogItem g_goog_news_res[MAX_GOOG_ITEMS];
+static int g_goog_news_cnt = 0;
+static GoogItem g_goog_res[MAX_GOOG_ITEMS];
+static int g_goog_res_cnt = 0;
+static int g_goog_res_sel = 0;
+
+static int g_goog_kp_valid = 0;
+static char g_goog_kp_title[96] = "";
+static char g_goog_kp_sub[96] = "";
+static char g_goog_kp_desc[420] = "";
+
+static char g_web_url[256] = "";
+static char g_web_title[96] = "Google";
+static char g_web_sub[96] = "";
+static char g_web_topic_query[96] = "";
 static char g_web_text[MAX_WEB_TEXT];
 static WebLink g_web_links[MAX_WEB_LINKS];
 static int g_web_link_cnt = 0;
 static int g_web_link_sel = 0;
 static int g_web_scroll = 0;
-static int g_web_loaded = 0;
 static char g_web_hist[MAX_WEB_HIST][256];
 static int g_web_hist_cnt = 0;
-static int g_web_bm_idx = 0;
-static const char *WEB_BM_NAMES[4] = { "CNN Lite", "Hacker News", "NPR Text", "Wikipedia" };
-static const char *WEB_BM_URLS[4] = {
-    "https://lite.cnn.com/",
-    "https://news.ycombinator.com/",
-    "https://text.npr.org/",
-    "https://en.wikipedia.org/wiki/Main_Page"
+
+static const char *GOOG_TOPICS[5] = { "Discover", "Tech", "Science", "Sports", "Business" };
+static const char *GOOG_TOPIC_URLS[5] = {
+    "https://news.google.com/rss?hl=en-US&gl=US&ceid=US:en",
+    "https://news.google.com/rss/headlines/section/topic/TECHNOLOGY?hl=en-US&gl=US&ceid=US:en",
+    "https://news.google.com/rss/headlines/section/topic/SCIENCE?hl=en-US&gl=US&ceid=US:en",
+    "https://news.google.com/rss/headlines/section/topic/SPORTS?hl=en-US&gl=US&ceid=US:en",
+    "https://news.google.com/rss/headlines/section/topic/BUSINESS?hl=en-US&gl=US&ceid=US:en"
 };
+static const char *GOOG_TABS[3] = { "All", "News", "Wiki" };
+
+static void goog_url_encode(const char *src, char *dst, size_t dst_sz) {
+    size_t di = 0;
+    for (size_t i = 0; src[i] && di + 4 < dst_sz; i++) {
+        unsigned char c = (unsigned char)src[i];
+        if ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '-' || c == '_' || c == '.') {
+            dst[di++] = (char)c;
+        } else if (c == ' ') {
+            dst[di++] = '+';
+        } else {
+            di += (size_t)snprintf(dst + di, dst_sz - di, "%%%02X", c);
+        }
+    }
+    dst[di] = '\0';
+}
+
+static char *goog_curl_fetch(const char *url, size_t max_bytes) {
+    char cmd[640];
+    snprintf(cmd, sizeof(cmd),
+             "/usr/bin/curl -fsSL --max-time 10 -A 'Mozilla/5.0 (Linux; Android 11; PocketOS)' '%s' 2>/dev/null", url);
+    FILE *fp = popen(cmd, "r");
+    char *buf = malloc(max_bytes);
+    if (!fp || !buf) {
+        if (fp) pclose(fp);
+        free(buf);
+        return NULL;
+    }
+    size_t got = 0;
+    while (got + 1 < max_bytes) {
+        size_t n = fread(buf + got, 1, max_bytes - 1 - got, fp);
+        if (n == 0) break;
+        got += n;
+    }
+    buf[got] = '\0';
+    pclose(fp);
+    if (got == 0) {
+        free(buf);
+        return NULL;
+    }
+    return buf;
+}
 
 static void web_resolve_url(const char *base, const char *href, char *out, size_t out_sz) {
     if (strncmp(href, "http://", 7) == 0 || strncmp(href, "https://", 8) == 0) {
@@ -1133,6 +1225,7 @@ static void web_decode_entity(const char **pp, char *out, size_t *oi, size_t max
     else if (strncmp(p, "&#39;", 5) == 0 || strncmp(p, "&apos;", 6) == 0) { ch = '\''; skip = (p[1] == '#') ? 5 : 6; }
     else if (strncmp(p, "&nbsp;", 6) == 0) { ch = ' '; skip = 6; }
     else if (strncmp(p, "&#x27;", 6) == 0) { ch = '\''; skip = 6; }
+    else if (strncmp(p, "&mdash;", 7) == 0 || strncmp(p, "&ndash;", 7) == 0) { ch = '-'; skip = 7; }
     if (ch && *oi + 1 < max_o) {
         out[(*oi)++] = ch;
         *pp += skip;
@@ -1140,6 +1233,241 @@ static void web_decode_entity(const char **pp, char *out, size_t *oi, size_t max
         if (*oi + 1 < max_o) out[(*oi)++] = *p;
         *pp += 1;
     }
+}
+
+static void goog_strip_and_decode(const char *src, const char *end, char *out, size_t out_sz) {
+    size_t oi = 0;
+    int in_tag = 0;
+    int last_sp = 1;
+    const char *p = src;
+    while (p < end && *p && oi + 1 < out_sz) {
+        if (*p == '<') { in_tag = 1; p++; continue; }
+        if (*p == '>') { in_tag = 0; p++; continue; }
+        if (in_tag) { p++; continue; }
+        if (*p == '&') {
+            web_decode_entity(&p, out, &oi, out_sz);
+            last_sp = 0;
+        } else if (*p == '\r' || *p == '\n' || *p == '\t' || *p == ' ') {
+            if (!last_sp && oi > 0) { out[oi++] = ' '; last_sp = 1; }
+            p++;
+        } else if ((unsigned char)*p >= 32 && (unsigned char)*p < 127) {
+            out[oi++] = *p++;
+            last_sp = 0;
+        } else {
+            p++;
+        }
+    }
+    while (oi > 0 && out[oi - 1] == ' ') oi--;
+    out[oi] = '\0';
+}
+
+static const char *goog_json_read_str(const char *p, char *out, size_t out_sz, int strip_tags) {
+    while (*p && *p != '"') p++;
+    if (*p != '"') { out[0] = '\0'; return p; }
+    p++;
+    size_t oi = 0;
+    int in_tag = 0;
+    while (*p && *p != '"') {
+        char ch = 0;
+        if (*p == '\\' && p[1]) {
+            p++;
+            if (*p == 'n') ch = '\n';
+            else if (*p == 'r' || *p == 't') ch = ' ';
+            else if (*p == '"' || *p == '\\' || *p == '/') ch = *p;
+            else if (*p == 'u' && p[1] && p[2] && p[3] && p[4]) {
+                unsigned int code = 0;
+                sscanf(p + 1, "%4x", &code);
+                if (code >= 32 && code < 127) ch = (char)code;
+                else if (code == 0x2018 || code == 0x2019) ch = '\'';
+                else if (code == 0x201C || code == 0x201D) ch = '"';
+                else if (code == 0x2013 || code == 0x2014) ch = '-';
+                else ch = ' ';
+                p += 4;
+            } else ch = *p;
+            p++;
+        } else {
+            ch = *p++;
+        }
+        if (strip_tags) {
+            if (ch == '<') { in_tag = 1; continue; }
+            if (ch == '>') { in_tag = 0; continue; }
+            if (in_tag) continue;
+        }
+        if (oi + 1 < out_sz) {
+            if ((unsigned char)ch >= 32 && (unsigned char)ch < 127) out[oi++] = ch;
+            else if (ch == '\n' && !strip_tags) out[oi++] = '\n';
+            else if (ch == '\n' && strip_tags && oi > 0 && out[oi - 1] != ' ') out[oi++] = ' ';
+        }
+    }
+    if (*p == '"') p++;
+    out[oi] = '\0';
+    return p;
+}
+
+static int goog_json_find_key(const char *json, const char *key, char *out, size_t out_sz, int strip_tags) {
+    char pat[64];
+    snprintf(pat, sizeof(pat), "\"%s\":", key);
+    const char *p = strstr(json, pat);
+    if (!p) { out[0] = '\0'; return 0; }
+    p += strlen(pat);
+    while (*p == ' ' || *p == '\t') p++;
+    if (*p != '"') { out[0] = '\0'; return 0; }
+    goog_json_read_str(p, out, out_sz, strip_tags);
+    return out[0] != '\0';
+}
+
+static void goog_format_pubdate(const char *raw, char *out, size_t out_sz) {
+    const char *comma = strchr(raw, ',');
+    const char *p = comma ? comma + 1 : raw;
+    while (*p == ' ') p++;
+    char day[8] = "", mon[8] = "", yr[8] = "", tm[16] = "";
+    if (sscanf(p, "%7s %7s %7s %15s", day, mon, yr, tm) >= 4) {
+        tm[5] = '\0';
+        snprintf(out, out_sz, "%s %s %s", mon, day, tm);
+    } else {
+        snprintf(out, out_sz, "%.16s", p);
+    }
+}
+
+static int goog_parse_rss(const char *xml, GoogItem *out, int max_out) {
+    int cnt = 0;
+    const char *p = xml;
+    while (cnt < max_out) {
+        const char *is = strstr(p, "<item>");
+        if (!is) break;
+        const char *ie = strstr(is + 6, "</item>");
+        if (!ie) break;
+        p = ie + 7;
+
+        GoogItem *it = &out[cnt];
+        memset(it, 0, sizeof(*it));
+        it->kind = GITEM_NEWS;
+
+        const char *ts = strstr(is, "<title>");
+        const char *te = ts ? strstr(ts + 7, "</title>") : NULL;
+        if (ts && te && te < ie) {
+            goog_strip_and_decode(ts + 7, te, it->title, sizeof(it->title));
+        }
+
+        const char *ss = strstr(is, "<source");
+        const char *se = ss ? strstr(ss, "</source>") : NULL;
+        if (ss && se && se < ie) {
+            const char *urlp = strstr(ss, "url=\"");
+            if (urlp && urlp < se) {
+                urlp += 5;
+                const char *urle = strchr(urlp, '"');
+                if (urle && urle < se) {
+                    size_t ulen = (size_t)(urle - urlp);
+                    if (ulen >= sizeof(it->target)) ulen = sizeof(it->target) - 1;
+                    memcpy(it->target, urlp, ulen);
+                    it->target[ulen] = '\0';
+                }
+            }
+            const char *sgt = strchr(ss, '>');
+            if (sgt && sgt < se) goog_strip_and_decode(sgt + 1, se, it->source, sizeof(it->source));
+        }
+
+        char *dash = strrchr(it->title, '-');
+        if (dash && dash > it->title + 8 && dash[-1] == ' ' && dash[1] == ' ') {
+            if (!it->source[0]) snprintf(it->source, sizeof(it->source), "%s", dash + 2);
+            dash[-1] = '\0';
+        }
+        if (!it->source[0]) snprintf(it->source, sizeof(it->source), "Google News");
+
+        const char *ps = strstr(is, "<pubDate>");
+        const char *pe = ps ? strstr(ps + 9, "</pubDate>") : NULL;
+        if (ps && pe && pe < ie) {
+            char rawd[64];
+            goog_strip_and_decode(ps + 9, pe, rawd, sizeof(rawd));
+            goog_format_pubdate(rawd, it->date, sizeof(it->date));
+        }
+
+        const char *ds = strstr(is, "<description>");
+        const char *de = ds ? strstr(ds + 13, "</description>") : NULL;
+        if (ds && de && de < ie) {
+            char dec[2048];
+            size_t di = 0;
+            const char *dp = ds + 13;
+            while (dp < de && di + 2 < sizeof(dec)) {
+                if (*dp == '&') web_decode_entity(&dp, dec, &di, sizeof(dec));
+                else dec[di++] = *dp++;
+            }
+            dec[di] = '\0';
+            size_t ri = 0;
+            const char *li = dec;
+            int rcnt = 0;
+            while (rcnt < 5 && ri + 4 < sizeof(it->related)) {
+                const char *a1 = strstr(li, "<a ");
+                if (!a1) break;
+                const char *gt = strchr(a1, '>');
+                const char *a2 = gt ? strstr(gt + 1, "</a>") : NULL;
+                if (!gt || !a2) break;
+                char hline[140];
+                goog_strip_and_decode(gt + 1, a2, hline, sizeof(hline));
+                char pub[48] = "";
+                const char *f1 = strstr(a2, "<font");
+                const char *fgt = f1 ? strchr(f1, '>') : NULL;
+                const char *f2 = fgt ? strstr(fgt + 1, "</font>") : NULL;
+                if (fgt && f2 && f2 - a2 < 160) goog_strip_and_decode(fgt + 1, f2, pub, sizeof(pub));
+                if (hline[0] && strcmp(hline, it->title) != 0) {
+                    if (pub[0]) ri += (size_t)snprintf(it->related + ri, sizeof(it->related) - ri, "- %s (%s)\n", hline, pub);
+                    else ri += (size_t)snprintf(it->related + ri, sizeof(it->related) - ri, "- %s\n", hline);
+                    rcnt++;
+                }
+                li = a2 + 4;
+            }
+        }
+        snprintf(it->snippet, sizeof(it->snippet), "%s%s%s", it->source, it->date[0] ? "  |  " : "", it->date);
+        if (it->title[0]) cnt++;
+    }
+    return cnt;
+}
+
+static void goog_draw_loading(Framebuffer *fb, const char *title, const char *sub) {
+    const Theme *th = &THEMES[g_theme_idx];
+    fb_fill_rrect(fb, 140, 184, 360, 92, 12, th->card);
+    fb_draw_rrect(fb, 140, 184, 360, 92, 12, th->accent);
+    fb_blit_rgba(fb, 158, 214, GOOGLE_LOGO_28_W, GOOGLE_LOGO_28_H, GOOGLE_LOGO_28_RGBA);
+    fb_draw_hd_text(fb, &FONT_MD, 198, 200, 286, title, th->text);
+    fb_draw_hd_text(fb, &FONT_XS, 198, 232, 286, sub, th->accent2);
+    fb_present(fb);
+}
+
+static void goog_load_discover(Framebuffer *fb, int topic_idx) {
+    g_goog_topic_idx = topic_idx;
+    g_goog_loaded = 1;
+    char msg[64];
+    snprintf(msg, sizeof(msg), "Loading Google %s...", GOOG_TOPICS[topic_idx]);
+    goog_draw_loading(fb, msg, "Fetching live stories over HTTPS");
+
+    char *xml = goog_curl_fetch(GOOG_TOPIC_URLS[topic_idx], 196608);
+    if (xml) {
+        g_goog_feed_cnt = goog_parse_rss(xml, g_goog_feed, MAX_GOOG_ITEMS);
+        free(xml);
+    } else {
+        g_goog_feed_cnt = 0;
+    }
+    g_goog_feed_sel = (g_goog_feed_cnt > 0) ? -1 : -1;
+}
+
+static void goog_rebuild_results_tab(void) {
+    g_goog_res_cnt = 0;
+    if (g_goog_tab_idx == 0) {
+        int wi = 0, ni = 0;
+        while (g_goog_res_cnt < MAX_GOOG_ITEMS && (wi < g_goog_wiki_cnt || ni < g_goog_news_cnt)) {
+            if (wi < g_goog_wiki_cnt && g_goog_res_cnt < MAX_GOOG_ITEMS) g_goog_res[g_goog_res_cnt++] = g_goog_wiki_res[wi++];
+            if (ni < g_goog_news_cnt && g_goog_res_cnt < MAX_GOOG_ITEMS) g_goog_res[g_goog_res_cnt++] = g_goog_news_res[ni++];
+        }
+    } else if (g_goog_tab_idx == 1) {
+        for (int i = 0; i < g_goog_news_cnt && g_goog_res_cnt < MAX_GOOG_ITEMS; i++) {
+            g_goog_res[g_goog_res_cnt++] = g_goog_news_res[i];
+        }
+    } else {
+        for (int i = 0; i < g_goog_wiki_cnt && g_goog_res_cnt < MAX_GOOG_ITEMS; i++) {
+            g_goog_res[g_goog_res_cnt++] = g_goog_wiki_res[i];
+        }
+    }
+    g_goog_res_sel = (g_goog_kp_valid && g_goog_tab_idx != 1) ? -1 : 0;
 }
 
 static void web_parse_html(const char *html, const char *base_url) {
@@ -1155,19 +1483,11 @@ static void web_parse_html(const char *html, const char *base_url) {
         if (ts) {
             ts++;
             const char *te = strcasestr(ts, "</title>");
-            if (te && te > ts) {
-                size_t ti = 0;
-                const char *p = ts;
-                while (p < te && ti + 1 < sizeof(g_web_title)) {
-                    if (*p == '&') web_decode_entity(&p, g_web_title, &ti, sizeof(g_web_title));
-                    else if (*p == '\r' || *p == '\n' || *p == '\t') { g_web_title[ti++] = ' '; p++; }
-                    else g_web_title[ti++] = *p++;
-                }
-                g_web_title[ti] = '\0';
-            }
+            if (te && te > ts) goog_strip_and_decode(ts, te, g_web_title, sizeof(g_web_title));
         }
     }
     if (!g_web_title[0]) snprintf(g_web_title, sizeof(g_web_title), "%s", base_url);
+    snprintf(g_web_sub, sizeof(g_web_sub), "%s", base_url);
 
     size_t oi = 0;
     int in_skip = 0;
@@ -1196,20 +1516,8 @@ static void web_parse_html(const char *html, const char *base_url) {
                             const char *ae = strcasestr(gt + 1, "</a>");
                             if (ae && ae > gt + 1) {
                                 char lbl[72];
-                                size_t li = 0;
-                                const char *lp = gt + 1;
-                                int in_t = 0;
-                                while (lp < ae && li + 1 < sizeof(lbl)) {
-                                    if (*lp == '<') { in_t = 1; lp++; continue; }
-                                    if (*lp == '>') { in_t = 0; lp++; continue; }
-                                    if (in_t) { lp++; continue; }
-                                    if (*lp == '&') web_decode_entity(&lp, lbl, &li, sizeof(lbl));
-                                    else if (*lp == '\r' || *lp == '\n' || *lp == '\t') { if (li > 0 && lbl[li - 1] != ' ') lbl[li++] = ' '; lp++; }
-                                    else lbl[li++] = *lp++;
-                                }
-                                while (li > 0 && lbl[li - 1] == ' ') li--;
-                                lbl[li] = '\0';
-                                if (li >= 2) {
+                                goog_strip_and_decode(gt + 1, ae, lbl, sizeof(lbl));
+                                if (strlen(lbl) >= 2) {
                                     snprintf(g_web_links[g_web_link_cnt].label, sizeof(g_web_links[0].label), "%s", lbl);
                                     web_resolve_url(base_url, raw_href, g_web_links[g_web_link_cnt].url, sizeof(g_web_links[0].url));
                                     g_web_link_cnt++;
@@ -1245,52 +1553,77 @@ static void web_parse_html(const char *html, const char *base_url) {
 }
 
 static void web_open_url(Framebuffer *fb, const char *url, int push_hist) {
-    if (push_hist && g_web_loaded && g_web_url[0] && g_web_hist_cnt < MAX_WEB_HIST) {
+    if (g_goog_view != GOOG_READER) g_goog_prev_view = g_goog_view;
+    if (push_hist && g_goog_view == GOOG_READER && g_web_url[0] && g_web_hist_cnt < MAX_WEB_HIST) {
         snprintf(g_web_hist[g_web_hist_cnt++], sizeof(g_web_hist[0]), "%s", g_web_url);
     }
-    char target[256];
-    snprintf(target, sizeof(target), "%s", url);
-    snprintf(g_web_url, sizeof(g_web_url), "%s", target);
-    g_web_loaded = 1;
+    snprintf(g_web_url, sizeof(g_web_url), "%s", url);
+    g_web_topic_query[0] = '\0';
+    g_goog_view = GOOG_READER;
 
-    const Theme *th = &THEMES[g_theme_idx];
-    fb_fill_rrect(fb, 140, 180, 360, 96, 12, th->card);
-    fb_draw_rrect(fb, 140, 180, 360, 96, 12, th->accent);
-    fb_draw_hd_text(fb, &FONT_MD, 164, 198, 312, "Loading Webpage...", th->text);
-    fb_draw_hd_text(fb, &FONT_XS, 164, 228, 312, target, th->accent2);
-    fb_present(fb);
-
-    char cmd[512];
-    snprintf(cmd, sizeof(cmd),
-             "/usr/bin/curl -fsSL --max-time 12 -A 'Mozilla/5.0 (Linux; PocketOS)' '%s' 2>/dev/null", target);
-    FILE *fp = popen(cmd, "r");
-    size_t cap = 262144;
-    char *raw = malloc(cap);
-    if (!fp || !raw) {
-        if (fp) pclose(fp);
-        free(raw);
-        snprintf(g_web_text, sizeof(g_web_text), "Unable to fetch %s. Check Wi-Fi connection.", target);
+    goog_draw_loading(fb, "Opening Page...", url);
+    char *raw = goog_curl_fetch(url, 262144);
+    if (!raw) {
+        snprintf(g_web_title, sizeof(g_web_title), "Unable to Load Page");
+        snprintf(g_web_sub, sizeof(g_web_sub), "%s", url);
+        snprintf(g_web_text, sizeof(g_web_text), "No response from %s.\nCheck Wi-Fi connection in System -> Wi-Fi.", url);
         g_web_link_cnt = 0;
+        g_web_scroll = 0;
         return;
     }
-    size_t got = 0;
-    while (got + 1 < cap) {
-        size_t n = fread(raw + got, 1, cap - 1 - got, fp);
-        if (n == 0) break;
-        got += n;
-    }
-    raw[got] = '\0';
-    pclose(fp);
-    if (got == 0) {
-        snprintf(g_web_text, sizeof(g_web_text), "No response from %s. Check Wi-Fi connection.", target);
-        g_web_link_cnt = 0;
-    } else {
-        web_parse_html(raw, target);
-    }
+    web_parse_html(raw, url);
     free(raw);
 }
 
-static void web_search_or_open(Framebuffer *fb, const char *input) {
+static void goog_open_wiki(Framebuffer *fb, const char *title) {
+    if (g_goog_view != GOOG_READER) g_goog_prev_view = g_goog_view;
+    g_goog_view = GOOG_READER;
+    g_web_url[0] = '\0';
+    g_web_link_cnt = 0;
+    g_web_scroll = 0;
+    snprintf(g_web_title, sizeof(g_web_title), "%s", title);
+    snprintf(g_web_sub, sizeof(g_web_sub), "Wikipedia  |  Clean Reader");
+    snprintf(g_web_topic_query, sizeof(g_web_topic_query), "%s", title);
+
+    goog_draw_loading(fb, "Loading Article...", title);
+    char enc[200], url[384];
+    goog_url_encode(title, enc, sizeof(enc));
+    snprintf(url, sizeof(url),
+             "https://en.wikipedia.org/w/api.php?action=query&prop=extracts&explaintext=1&exchars=16000&redirects=1&titles=%s&format=json", enc);
+    char *json = goog_curl_fetch(url, 131072);
+    if (!json || !goog_json_find_key(json, "extract", g_web_text, sizeof(g_web_text), 0)) {
+        snprintf(g_web_text, sizeof(g_web_text), "Unable to load article for \"%s\". Check Wi-Fi connection.", title);
+    }
+    free(json);
+}
+
+static void goog_open_news(const GoogItem *it) {
+    if (g_goog_view != GOOG_READER) g_goog_prev_view = g_goog_view;
+    g_goog_view = GOOG_READER;
+    g_web_url[0] = '\0';
+    g_web_scroll = 0;
+    g_web_link_cnt = 0;
+    g_web_link_sel = 0;
+    snprintf(g_web_title, sizeof(g_web_title), "%s", it->title);
+    snprintf(g_web_sub, sizeof(g_web_sub), "%s%s%s", it->source, it->date[0] ? "  |  " : "", it->date);
+    snprintf(g_web_topic_query, sizeof(g_web_topic_query), "%.64s", it->title);
+
+    size_t n = (size_t)snprintf(g_web_text, sizeof(g_web_text), "%s\n\nSource: %s%s%s\n",
+                                it->title, it->source, it->date[0] ? "\nPublished: " : "", it->date);
+    if (it->related[0] && n + 32 < sizeof(g_web_text)) {
+        n += (size_t)snprintf(g_web_text + n, sizeof(g_web_text) - n, "\nRelated Coverage:\n%s", it->related);
+    }
+    if (n + 80 < sizeof(g_web_text)) {
+        snprintf(g_web_text + n, sizeof(g_web_text) - n, "\nPress Y to search Google for this story.");
+    }
+    if (it->target[0]) {
+        snprintf(g_web_links[0].label, sizeof(g_web_links[0].label), "Open %s Homepage", it->source);
+        snprintf(g_web_links[0].url, sizeof(g_web_links[0].url), "%s", it->target);
+        g_web_link_cnt = 1;
+    }
+}
+
+static void goog_search(Framebuffer *fb, const char *input) {
     if (strstr(input, "://") != NULL) {
         web_open_url(fb, input, 1);
         return;
@@ -1301,22 +1634,74 @@ static void web_search_or_open(Framebuffer *fb, const char *input) {
         web_open_url(fb, full, 1);
         return;
     }
-    char enc[200];
-    size_t ei = 0;
-    for (size_t i = 0; input[i] && ei + 4 < sizeof(enc); i++) {
-        unsigned char c = (unsigned char)input[i];
-        if ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '-' || c == '_') {
-            enc[ei++] = (char)c;
-        } else if (c == ' ') {
-            enc[ei++] = '+';
-        } else {
-            ei += (size_t)snprintf(enc + ei, sizeof(enc) - ei, "%%%02X", c);
+
+    snprintf(g_goog_query, sizeof(g_goog_query), "%s", input);
+    g_goog_view = GOOG_RESULTS;
+    g_goog_tab_idx = 0;
+    g_goog_wiki_cnt = 0;
+    g_goog_news_cnt = 0;
+    g_goog_kp_valid = 0;
+    g_goog_kp_title[0] = '\0';
+    g_goog_kp_sub[0] = '\0';
+    g_goog_kp_desc[0] = '\0';
+
+    goog_draw_loading(fb, "Searching Google...", input);
+
+    char enc[200], url[384];
+    goog_url_encode(input, enc, sizeof(enc));
+
+    snprintf(url, sizeof(url),
+             "https://en.wikipedia.org/w/api.php?action=query&list=search&srsearch=%s&srlimit=8&format=json", enc);
+    char *wjson = goog_curl_fetch(url, 65536);
+    if (wjson) {
+        const char *p = strstr(wjson, "\"search\":[");
+        if (p) {
+            while (g_goog_wiki_cnt < 8) {
+                const char *tp = strstr(p, "\"title\":");
+                if (!tp) break;
+                GoogItem *it = &g_goog_wiki_res[g_goog_wiki_cnt];
+                memset(it, 0, sizeof(*it));
+                it->kind = GITEM_WIKI;
+                p = goog_json_read_str(tp + 8, it->title, sizeof(it->title), 1);
+                snprintf(it->source, sizeof(it->source), "en.wikipedia.org");
+                snprintf(it->target, sizeof(it->target), "%s", it->title);
+                const char *sp = strstr(p, "\"snippet\":");
+                const char *next_tp = strstr(p, "\"title\":");
+                if (sp && (!next_tp || sp < next_tp)) {
+                    p = goog_json_read_str(sp + 10, it->snippet, sizeof(it->snippet), 1);
+                }
+                if (it->title[0]) g_goog_wiki_cnt++;
+            }
+        }
+        free(wjson);
+    }
+
+    if (g_goog_wiki_cnt > 0) {
+        char kenc[200];
+        goog_url_encode(g_goog_wiki_res[0].title, kenc, sizeof(kenc));
+        for (size_t i = 0; kenc[i]; i++) if (kenc[i] == '+') kenc[i] = '_';
+        snprintf(url, sizeof(url), "https://en.wikipedia.org/api/rest_v1/page/summary/%s", kenc);
+        char *kjson = goog_curl_fetch(url, 32768);
+        if (kjson) {
+            if (goog_json_find_key(kjson, "extract", g_goog_kp_desc, sizeof(g_goog_kp_desc), 1)) {
+                goog_json_find_key(kjson, "title", g_goog_kp_title, sizeof(g_goog_kp_title), 1);
+                goog_json_find_key(kjson, "description", g_goog_kp_sub, sizeof(g_goog_kp_sub), 1);
+                if (!g_goog_kp_title[0]) snprintf(g_goog_kp_title, sizeof(g_goog_kp_title), "%s", g_goog_wiki_res[0].title);
+                if (!g_goog_kp_sub[0]) snprintf(g_goog_kp_sub, sizeof(g_goog_kp_sub), "Wikipedia Knowledge Panel");
+                g_goog_kp_valid = 1;
+            }
+            free(kjson);
         }
     }
-    enc[ei] = '\0';
-    char url[320];
-    snprintf(url, sizeof(url), "https://en.wikipedia.org/w/index.php?search=%s&title=Special:Search&fulltext=1", enc);
-    web_open_url(fb, url, 1);
+
+    snprintf(url, sizeof(url), "https://news.google.com/rss/search?q=%s&hl=en-US&gl=US&ceid=US:en", enc);
+    char *nxml = goog_curl_fetch(url, 131072);
+    if (nxml) {
+        g_goog_news_cnt = goog_parse_rss(nxml, g_goog_news_res, 10);
+        free(nxml);
+    }
+
+    goog_rebuild_results_tab();
 }
 
 static void read_battery_status(int *pct_out, int *charging_out);
@@ -3056,28 +3441,132 @@ int main(void) {
                 fb_draw_hd_text(&fb, &FONT_MD, rx + 18, 130, rw - 36, "YouTube Browser", th->accent);
                 fb_draw_hd_wrapped(&fb, &FONT_SM, rx + 18, 166, rw - 36, 360, "Connect to Wi-Fi in System -> Wi-Fi (or use QEMU Ethernet), then press Y to load videos or X to search.", th->dim, 0);
             }
-        } else if (sub == SUB_BROWSER) {
-            draw_ide_chrome(&fb, RAIL_APPS, "U/D: Scroll   L/R: Link   A: Open   B: Back   X: Search/URL   L2/R2: Sites", 1, 0);
+        } else if (sub == SUB_GOOGLE) {
             int mx = 58, mw = fb.width - 70;
-            fb_fill_rrect(&fb, mx, 48, mw, 32, 8, th->card);
-            fb_draw_rrect(&fb, mx, 48, mw, 32, 8, th->border);
-            fb_draw_hd_text(&fb, &FONT_SM, mx + 12, 56, mw - 120, g_web_title, th->text);
-            fb_draw_hd_text(&fb, &FONT_XS, mx + mw - 104, 58, 96, WEB_BM_NAMES[g_web_bm_idx], th->accent2);
+            const uint8_t gblue[3] = { 66, 133, 244 };
+            const uint8_t ggreen[3] = { 52, 168, 83 };
 
-            fb_fill_rrect(&fb, mx, 86, mw, 296, 8, th->panel);
-            fb_draw_rrect(&fb, mx, 86, mw, 296, 8, th->border);
-            fb_draw_hd_wrapped(&fb, &FONT_SM, mx + 12, 94, mw - 24, 374, g_web_text, th->text, g_web_scroll);
+            if (g_goog_view == GOOG_HOME) {
+                draw_ide_chrome(&fb, RAIL_APPS, "A/X: Search   U/D: Discover   L/R: Topic   Y: Refresh   HOME: Exit", 1, 0);
+                fb_blit_rgba(&fb, mx + (mw - GOOGLE_WORDMARK_W) / 2, 50, GOOGLE_WORDMARK_W, GOOGLE_WORDMARK_H, GOOGLE_WORDMARK_RGBA);
 
-            fb_fill_rrect(&fb, mx, 388, mw, 60, 8, th->card);
-            fb_draw_rrect(&fb, mx, 388, mw, 60, 8, th->accent);
-            if (g_web_link_cnt > 0) {
-                char lhdr[48];
-                snprintf(lhdr, sizeof(lhdr), "LINK %d / %d  (A: Open)", g_web_link_sel + 1, g_web_link_cnt);
-                fb_draw_hd_text(&fb, &FONT_XS, mx + 12, 394, mw - 24, lhdr, th->accent2);
-                fb_draw_hd_text(&fb, &FONT_SM, mx + 12, 412, mw - 24, g_web_links[g_web_link_sel].label, th->text);
-                fb_draw_hd_text(&fb, &FONT_XS, mx + 12, 430, mw - 24, g_web_links[g_web_link_sel].url, th->dim);
+                int bar_sel = (g_goog_feed_sel < 0);
+                fb_fill_rrect(&fb, mx + 24, 106, mw - 48, 38, 19, bar_sel ? th->card_hi : th->card);
+                fb_draw_rrect(&fb, mx + 24, 106, mw - 48, 38, 19, bar_sel ? gblue : th->border);
+                fb_blit_rgba(&fb, mx + 34, 111, GOOGLE_LOGO_28_W, GOOGLE_LOGO_28_H, GOOGLE_LOGO_28_RGBA);
+                fb_draw_hd_text(&fb, &FONT_SM, mx + 72, 117, mw - 180,
+                                g_goog_query[0] ? g_goog_query : "Search Google or type a URL...",
+                                bar_sel ? th->text : th->dim);
+                fb_draw_hd_text(&fb, &FONT_XS, mx + mw - 102, 119, 72, "A / X: Type", gblue);
+
+                int chip_x = mx;
+                for (int i = 0; i < 5; i++) {
+                    int cw = 108;
+                    int active = (i == g_goog_topic_idx);
+                    fb_fill_rrect(&fb, chip_x, 154, cw, 26, 13, active ? gblue : th->card);
+                    fb_draw_rrect(&fb, chip_x, 154, cw, 26, 13, active ? gblue : th->border);
+                    int tw = hd_text_width(&FONT_XS, GOOG_TOPICS[i]);
+                    fb_draw_hd_text(&fb, &FONT_XS, chip_x + (cw - tw) / 2, 161, cw - 8, GOOG_TOPICS[i], active ? th->bg : th->dim);
+                    chip_x += cw + 8;
+                }
+
+                if (g_goog_feed_cnt > 0) {
+                    int vis = 3;
+                    int start = (g_goog_feed_sel >= vis) ? (g_goog_feed_sel - vis + 1) : 0;
+                    for (int i = 0; i < vis && (start + i) < g_goog_feed_cnt; i++) {
+                        int idx = start + i;
+                        int cy = 190 + i * 86;
+                        int sel = (idx == g_goog_feed_sel);
+                        fb_fill_rrect(&fb, mx, cy, mw, 80, 10, sel ? th->card_hi : th->card);
+                        fb_draw_rrect(&fb, mx, cy, mw, 80, 10, sel ? gblue : th->border);
+                        if (sel) fb_fill_rrect(&fb, mx, cy + 10, 4, 60, 2, gblue);
+                        fb_draw_hd_text(&fb, &FONT_XS, mx + 14, cy + 8, mw - 140, g_goog_feed[idx].source, ggreen);
+                        if (g_goog_feed[idx].date[0]) {
+                            int dw = hd_text_width(&FONT_XS, g_goog_feed[idx].date);
+                            fb_draw_hd_text(&fb, &FONT_XS, mx + mw - dw - 14, cy + 8, dw + 4, g_goog_feed[idx].date, th->dim);
+                        }
+                        fb_draw_hd_wrapped(&fb, &FONT_SM, mx + 14, cy + 28, mw - 28, cy + 74, g_goog_feed[idx].title, sel ? th->text : th->dim, 0);
+                    }
+                } else {
+                    fb_fill_rrect(&fb, mx, 194, mw, 120, 10, th->card);
+                    fb_draw_rrect(&fb, mx, 194, mw, 120, 10, th->border);
+                    fb_draw_hd_text(&fb, &FONT_MD, mx + 18, 214, mw - 36, "Google Discover", th->text);
+                    fb_draw_hd_wrapped(&fb, &FONT_SM, mx + 18, 246, mw - 36, 304,
+                                       "Connect to Wi-Fi in System -> Wi-Fi, then press Y to load live Discover stories or X to search.", th->dim, 0);
+                }
+            } else if (g_goog_view == GOOG_RESULTS) {
+                draw_ide_chrome(&fb, RAIL_APPS, "U/D: Select   A: Open   B: Home   X: Search   L2/R2: Filter", 1, 0);
+                fb_fill_rrect(&fb, mx, 48, mw, 34, 17, th->card);
+                fb_draw_rrect(&fb, mx, 48, mw, 34, 17, gblue);
+                fb_blit_rgba(&fb, mx + 6, 51, GOOGLE_LOGO_28_W, GOOGLE_LOGO_28_H, GOOGLE_LOGO_28_RGBA);
+                fb_draw_hd_text(&fb, &FONT_SM, mx + 42, 57, mw - 130, g_goog_query, th->text);
+                fb_draw_hd_text(&fb, &FONT_XS, mx + mw - 78, 59, 68, "X: Edit", gblue);
+
+                for (int i = 0; i < 3; i++) {
+                    int tx = mx + i * 86;
+                    int act = (i == g_goog_tab_idx);
+                    fb_draw_hd_text(&fb, &FONT_SM, tx + 10, 88, 72, GOOG_TABS[i], act ? gblue : th->dim);
+                    if (act) fb_fill_rrect(&fb, tx + 6, 108, 60, 3, 1, gblue);
+                }
+                fb_fill_rect_rgb(&fb, mx, 111, mw, 1, th->border);
+
+                int show_kp = (g_goog_kp_valid && g_goog_tab_idx != 1);
+                int list_y = 118;
+                if (show_kp) {
+                    int ksel = (g_goog_res_sel < 0);
+                    fb_fill_rrect(&fb, mx, 118, mw, 106, 10, ksel ? th->card_hi : th->card);
+                    fb_draw_rrect(&fb, mx, 118, mw, 106, 10, ksel ? gblue : th->border);
+                    if (ksel) fb_fill_rrect(&fb, mx, 128, 4, 86, 2, gblue);
+                    fb_draw_hd_text(&fb, &FONT_MD, mx + 14, 126, mw - 156, g_goog_kp_title, th->text);
+                    fb_draw_hd_text(&fb, &FONT_XS, mx + mw - 136, 130, 124, ksel ? "A: Full Article" : "Knowledge Card", gblue);
+                    fb_draw_hd_text(&fb, &FONT_XS, mx + 14, 150, mw - 28, g_goog_kp_sub, ggreen);
+                    fb_draw_hd_wrapped(&fb, &FONT_XS, mx + 14, 168, mw - 28, 218, g_goog_kp_desc, th->dim, 0);
+                    list_y = 232;
+                }
+
+                if (g_goog_res_cnt > 0) {
+                    int vis = show_kp ? 3 : 4;
+                    int rh = show_kp ? 70 : 80;
+                    int cur_idx = (g_goog_res_sel < 0) ? 0 : g_goog_res_sel;
+                    int start = (cur_idx >= vis) ? (cur_idx - vis + 1) : 0;
+                    for (int i = 0; i < vis && (start + i) < g_goog_res_cnt; i++) {
+                        int idx = start + i;
+                        int cy = list_y + i * (rh + 4);
+                        int sel = (idx == g_goog_res_sel);
+                        fb_fill_rrect(&fb, mx, cy, mw, rh, 8, sel ? th->card_hi : th->card);
+                        fb_draw_rrect(&fb, mx, cy, mw, rh, 8, sel ? gblue : th->border);
+                        if (sel) fb_fill_rrect(&fb, mx, cy + 8, 4, rh - 16, 2, gblue);
+                        const char *badge = (g_goog_res[idx].kind == GITEM_WIKI) ? "WIKI" : "NEWS";
+                        fb_fill_rrect(&fb, mx + 12, cy + 7, 42, 16, 4, (g_goog_res[idx].kind == GITEM_WIKI) ? gblue : ggreen);
+                        fb_draw_hd_text(&fb, &FONT_XS, mx + 17, cy + 8, 36, badge, th->bg);
+                        fb_draw_hd_text(&fb, &FONT_XS, mx + 60, cy + 8, mw - 140, g_goog_res[idx].source, th->dim);
+                        fb_draw_hd_text(&fb, &FONT_SM, mx + 12, cy + 27, mw - 24, g_goog_res[idx].title, sel ? gblue : th->text);
+                        fb_draw_hd_text(&fb, &FONT_XS, mx + 12, cy + 48, mw - 24, g_goog_res[idx].snippet, th->dim);
+                    }
+                } else {
+                    fb_draw_hd_text(&fb, &FONT_SM, mx + 14, list_y + 16, mw - 28, "No results found. Press X to search again.", th->dim);
+                }
             } else {
-                fb_draw_hd_text(&fb, &FONT_SM, mx + 12, 408, mw - 24, "Press X to search or type a URL, or L2/R2 to switch sites.", th->dim);
+                draw_ide_chrome(&fb, RAIL_APPS, "U/D: Scroll   B: Back   X: Search   Y: Search Topic   L/R: Link", 1, 0);
+                fb_fill_rrect(&fb, mx, 48, mw, 44, 8, th->card);
+                fb_draw_rrect(&fb, mx, 48, mw, 44, 8, th->border);
+                fb_draw_hd_text(&fb, &FONT_SM, mx + 12, 54, mw - 24, g_web_title, th->text);
+                fb_draw_hd_text(&fb, &FONT_XS, mx + 12, 74, mw - 24, g_web_sub, ggreen);
+
+                int body_h = (g_web_link_cnt > 0) ? 286 : 338;
+                fb_fill_rrect(&fb, mx, 98, mw, body_h, 8, th->panel);
+                fb_draw_rrect(&fb, mx, 98, mw, body_h, 8, th->border);
+                fb_draw_hd_wrapped(&fb, &FONT_SM, mx + 12, 106, mw - 24, 98 + body_h - 8, g_web_text, th->text, g_web_scroll);
+
+                if (g_web_link_cnt > 0) {
+                    fb_fill_rrect(&fb, mx, 390, mw, 58, 8, th->card);
+                    fb_draw_rrect(&fb, mx, 390, mw, 58, 8, gblue);
+                    char lhdr[48];
+                    snprintf(lhdr, sizeof(lhdr), "LINK %d / %d  (A: Open)", g_web_link_sel + 1, g_web_link_cnt);
+                    fb_draw_hd_text(&fb, &FONT_XS, mx + 12, 395, mw - 24, lhdr, gblue);
+                    fb_draw_hd_text(&fb, &FONT_SM, mx + 12, 412, mw - 24, g_web_links[g_web_link_sel].label, th->text);
+                    fb_draw_hd_text(&fb, &FONT_XS, mx + 12, 430, mw - 24, g_web_links[g_web_link_sel].url, th->dim);
+                }
             }
         } else if (sub == SUB_FILES) {
             draw_ide_chrome(&fb, RAIL_SYS,
@@ -3203,10 +3692,10 @@ int main(void) {
             fb_draw_hd_text(&fb, &FONT_SM, rx + 32, ly + lh - 40, 144, gbtn[cursor], th->bg);
         } else if (rail == RAIL_APPS) {
             draw_ide_chrome(&fb, RAIL_APPS, "Up/Down: Select App   A: Open App   L1/R1: View", 1, 0);
-            const char *apps[4] = { "Web Browser", "YouTube", "Input Tester", "Game of Life" };
-            const char *tags[4] = { "Internet", "Video & Media", "Hardware", "Simulation" };
+            const char *apps[4] = { "Google", "YouTube", "Input Tester", "Game of Life" };
+            const char *tags[4] = { "Search & Discover", "Video & Media", "Hardware", "Simulation" };
             const char *desc[4] = {
-                "Lightweight native web browser and search reader with clickable links, history, and quick news bookmarks.",
+                "Native Google Search, live Discover news feed, Knowledge Panels, and clean article reader over Wi-Fi.",
                 "Search and play live YouTube videos directly on PocketOS over Wi-Fi or QEMU Ethernet.",
                 "Verify every Retroid Pocket 2 hardware button, both analog sticks, volume keys, and power key.",
                 "Conway's Game of Life cellular automaton running natively on /dev/fb0 with Gosper Glider Gun."
@@ -3225,7 +3714,9 @@ int main(void) {
                 int sel = (idx == cursor);
                 fb_fill_rrect(&fb, lx + 8, ry, lw - 16, 46, 8, sel ? th->card_hi : th->card);
                 fb_draw_rrect(&fb, lx + 8, ry, lw - 16, 46, 8, sel ? th->accent : th->border);
-                if (idx == 1) {
+                if (idx == 0) {
+                    fb_blit_rgba(&fb, lx + 16, ry + 9, GOOGLE_LOGO_28_W, GOOGLE_LOGO_28_H, GOOGLE_LOGO_28_RGBA);
+                } else if (idx == 1) {
                     fb_blit_rgba(&fb, lx + 16, ry + 13, YT_LOGO_28_W, YT_LOGO_28_H, YT_LOGO_28_RGBA);
                 } else {
                     fb_fill_rrect(&fb, lx + 15, ry + 8, 30, 30, 7, sel ? th->accent : th->panel);
@@ -3240,7 +3731,9 @@ int main(void) {
             fb_draw_rrect(&fb, rx, ly, rw, lh, 10, th->border);
             fb_fill_rrect(&fb, rx + 16, ly + 16, rw - 32, 118, 10, th->bg);
             fb_draw_rrect(&fb, rx + 16, ly + 16, rw - 32, 118, 10, th->border);
-            if (cursor == 1) {
+            if (cursor == 0) {
+                fb_blit_rgba(&fb, rx + (rw - GOOGLE_LOGO_58_W) / 2, ly + 46, GOOGLE_LOGO_58_W, GOOGLE_LOGO_58_H, GOOGLE_LOGO_58_RGBA);
+            } else if (cursor == 1) {
                 fb_blit_rgba(&fb, rx + (rw - YT_LOGO_64_W) / 2, ly + 52, YT_LOGO_64_W, YT_LOGO_64_H, YT_LOGO_64_RGBA);
             } else {
                 fb_fill_rrect(&fb, rx + (rw - 58) / 2, ly + 46, 58, 58, 14, th->accent);
@@ -3402,7 +3895,7 @@ int main(void) {
             } else if (b == UI_B) {
                 size_t len = strlen(g_custom_prompt);
                 if (len > 0) g_custom_prompt[len - 1] = '\0';
-                else sub = (g_osk_mode == OSK_WIFI_PASS) ? SUB_WIFI : (g_osk_mode == OSK_YT_SEARCH ? SUB_YOUTUBE : (g_osk_mode == OSK_BROWSER ? SUB_BROWSER : SUB_NONE));
+                else sub = (g_osk_mode == OSK_WIFI_PASS) ? SUB_WIFI : (g_osk_mode == OSK_YT_SEARCH ? SUB_YOUTUBE : (g_osk_mode == OSK_GOOGLE ? SUB_GOOGLE : SUB_NONE));
             } else if (b == UI_START && g_custom_prompt[0] != '\0') {
                 if (g_osk_mode == OSK_WIFI_PASS) {
                     sub = SUB_WIFI;
@@ -3410,9 +3903,9 @@ int main(void) {
                 } else if (g_osk_mode == OSK_YT_SEARCH) {
                     sub = SUB_YOUTUBE;
                     yt_search(&fb, in_fds, in_cnt, g_custom_prompt);
-                } else if (g_osk_mode == OSK_BROWSER) {
-                    sub = SUB_BROWSER;
-                    web_search_or_open(&fb, g_custom_prompt);
+                } else if (g_osk_mode == OSK_GOOGLE) {
+                    sub = SUB_GOOGLE;
+                    goog_search(&fb, g_custom_prompt);
                 } else {
                     sub = SUB_NONE;
                     focus_main = 1;
@@ -3483,25 +3976,69 @@ int main(void) {
                     }
                 }
             }
-        } else if (sub == SUB_BROWSER) {
-            if (b == UI_UP && g_web_scroll > 0) g_web_scroll--;
-            else if (b == UI_DOWN) g_web_scroll++;
-            else if (b == UI_LEFT && g_web_link_cnt > 0) g_web_link_sel = (g_web_link_sel + g_web_link_cnt - 1) % g_web_link_cnt;
-            else if (b == UI_RIGHT && g_web_link_cnt > 0) g_web_link_sel = (g_web_link_sel + 1) % g_web_link_cnt;
-            else if (b == UI_A && g_web_link_cnt > 0) web_open_url(&fb, g_web_links[g_web_link_sel].url, 1);
-            else if (b == UI_B && g_web_hist_cnt > 0) web_open_url(&fb, g_web_hist[--g_web_hist_cnt], 0);
-            else if (b == UI_Y) web_open_url(&fb, g_web_url, 0);
-            else if (b == UI_L2) {
-                g_web_bm_idx = (g_web_bm_idx + 3) % 4;
-                web_open_url(&fb, WEB_BM_URLS[g_web_bm_idx], 1);
-            } else if (b == UI_R2) {
-                g_web_bm_idx = (g_web_bm_idx + 1) % 4;
-                web_open_url(&fb, WEB_BM_URLS[g_web_bm_idx], 1);
-            } else if (b == UI_X || b == UI_SELECT) {
-                g_osk_mode = OSK_BROWSER;
-                g_custom_prompt[0] = '\0';
+        } else if (sub == SUB_GOOGLE) {
+            if (b == UI_X || b == UI_SELECT) {
+                g_osk_mode = OSK_GOOGLE;
+                snprintf(g_custom_prompt, sizeof(g_custom_prompt), "%s", g_goog_query);
                 g_osk_r = 1; g_osk_c = 0;
                 sub = SUB_AI_OSK;
+            } else if (g_goog_view == GOOG_HOME) {
+                if (b == UI_UP) {
+                    if (g_goog_feed_sel > -1) g_goog_feed_sel--;
+                } else if (b == UI_DOWN) {
+                    if (g_goog_feed_cnt > 0 && g_goog_feed_sel < g_goog_feed_cnt - 1) g_goog_feed_sel++;
+                } else if (b == UI_LEFT || b == UI_L2) {
+                    goog_load_discover(&fb, (g_goog_topic_idx + 4) % 5);
+                } else if (b == UI_RIGHT || b == UI_R2) {
+                    goog_load_discover(&fb, (g_goog_topic_idx + 1) % 5);
+                } else if (b == UI_Y) {
+                    goog_load_discover(&fb, g_goog_topic_idx);
+                } else if (b == UI_A || b == UI_START) {
+                    if (g_goog_feed_sel < 0) {
+                        g_osk_mode = OSK_GOOGLE;
+                        g_custom_prompt[0] = '\0';
+                        g_osk_r = 1; g_osk_c = 0;
+                        sub = SUB_AI_OSK;
+                    } else if (g_goog_feed_sel < g_goog_feed_cnt) {
+                        goog_open_news(&g_goog_feed[g_goog_feed_sel]);
+                    }
+                }
+            } else if (g_goog_view == GOOG_RESULTS) {
+                int min_sel = (g_goog_kp_valid && g_goog_tab_idx != 1) ? -1 : 0;
+                if (b == UI_UP) {
+                    if (g_goog_res_sel > min_sel) g_goog_res_sel--;
+                } else if (b == UI_DOWN) {
+                    if (g_goog_res_cnt > 0 && g_goog_res_sel < g_goog_res_cnt - 1) g_goog_res_sel++;
+                } else if (b == UI_LEFT || b == UI_L2) {
+                    g_goog_tab_idx = (g_goog_tab_idx + 2) % 3;
+                    goog_rebuild_results_tab();
+                } else if (b == UI_RIGHT || b == UI_R2) {
+                    g_goog_tab_idx = (g_goog_tab_idx + 1) % 3;
+                    goog_rebuild_results_tab();
+                } else if (b == UI_B) {
+                    g_goog_view = GOOG_HOME;
+                } else if (b == UI_Y && g_goog_query[0]) {
+                    goog_search(&fb, g_goog_query);
+                } else if (b == UI_A || b == UI_START) {
+                    if (g_goog_res_sel < 0 && g_goog_kp_valid) {
+                        goog_open_wiki(&fb, g_goog_kp_title);
+                    } else if (g_goog_res_sel >= 0 && g_goog_res_sel < g_goog_res_cnt) {
+                        GoogItem *it = &g_goog_res[g_goog_res_sel];
+                        if (it->kind == GITEM_WIKI) goog_open_wiki(&fb, it->target);
+                        else goog_open_news(it);
+                    }
+                }
+            } else {
+                if (b == UI_UP && g_web_scroll > 0) g_web_scroll--;
+                else if (b == UI_DOWN) g_web_scroll++;
+                else if (b == UI_LEFT && g_web_link_cnt > 0) g_web_link_sel = (g_web_link_sel + g_web_link_cnt - 1) % g_web_link_cnt;
+                else if (b == UI_RIGHT && g_web_link_cnt > 0) g_web_link_sel = (g_web_link_sel + 1) % g_web_link_cnt;
+                else if (b == UI_A && g_web_link_cnt > 0) web_open_url(&fb, g_web_links[g_web_link_sel].url, 1);
+                else if (b == UI_Y && g_web_topic_query[0]) goog_search(&fb, g_web_topic_query);
+                else if (b == UI_B) {
+                    if (g_web_hist_cnt > 0) web_open_url(&fb, g_web_hist[--g_web_hist_cnt], 0);
+                    else g_goog_view = g_goog_prev_view;
+                }
             }
         } else if (sub == SUB_FILES) {
             if (b == UI_Y) scan_files();
@@ -3598,8 +4135,9 @@ int main(void) {
             else if (b == UI_RIGHT || b == UI_DOWN) cursor = (cursor + 1) % 4;
             else if (b == UI_A || b == UI_START) {
                 if (cursor == 0) {
-                    sub = SUB_BROWSER;
-                    if (!g_web_loaded) web_open_url(&fb, WEB_BM_URLS[g_web_bm_idx], 0);
+                    sub = SUB_GOOGLE;
+                    g_goog_view = GOOG_HOME;
+                    if (!g_goog_loaded) goog_load_discover(&fb, g_goog_topic_idx);
                 } else if (cursor == 1) {
                     sub = SUB_YOUTUBE;
                     if (g_yt_count == 0) yt_search(&fb, in_fds, in_cnt, g_yt_query);
