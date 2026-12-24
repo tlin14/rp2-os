@@ -38,7 +38,6 @@ case "$MODE" in
         /usr/bin/ffmpeg -nostdin -loglevel quiet -ss "$SEEK" -i "$AUD_SRC" -vn -ac 2 -ar 44100 -f s16le /tmp/rp2_bt_audio 2>/dev/null
       ) &
     elif [ -e /dev/snd/pcmC0D0p ] && [ -x /usr/bin/rp2-pcm-play ] && [ -s "$AUD_SRC" ]; then
-      /usr/bin/rp2-audio init >/dev/null 2>&1 || true
       (
         /usr/bin/ffmpeg -nostdin -loglevel quiet -threads 1 -ss "$SEEK" -i "$AUD_SRC" -vn -ac 2 -ar 44100 -f s16le pipe:1 \
           | /usr/bin/rp2-pcm-play 44100 2>/dev/null

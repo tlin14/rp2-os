@@ -34,9 +34,9 @@ int main(int argc, char **argv) {
 
     void *pcm = NULL;
     if (p_open(&pcm, "hw:0,0", 0, 0) != 0) return 3;
-    if (p_set(pcm, 2, 3, 2, rate, 1, 80000) != 0) { p_close(pcm); return 4; }
+    if (p_set(pcm, 2, 3, 2, rate, 1, 60000) != 0) { p_close(pcm); return 4; }
 
-    int16_t buf[2048];
+    int16_t buf[1024];
     int vol = read_vol();
     int chunks = 0;
 
@@ -51,8 +51,8 @@ int main(int argc, char **argv) {
         size_t frames = got / 4;
         if (frames == 0) break;
 
-        if ((chunks++ % 8) == 0) vol = read_vol();
-        int32_t gain = (vol <= 0) ? 0 : ((vol * vol * 200) / 225);
+        if ((chunks++ % 16) == 0) vol = read_vol();
+        int32_t gain = (vol <= 0) ? 0 : ((vol * vol * 96) / 225);
         for (size_t i = 0; i < frames * 2; i++) {
             buf[i] = (int16_t)(((int32_t)buf[i] * gain) >> 8);
         }
