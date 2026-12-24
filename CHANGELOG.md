@@ -17,7 +17,7 @@ All notable changes to PocketOS for the Retroid Pocket 2 (2020) are documented i
 - **Apps order:** Reordered **Apps** so **Google** and **YouTube** appear at the top of the list.
 
 ### Fixed
-- **Game audio:** Replaced the `aplay` pipe in [engine/rp2_retro.c](engine/rp2_retro.c) with direct `libasound.so.2` blocking ALSA output at each core's native sample rate.
+- **Game audio:** Replaced the `aplay` pipe in [engine/rp2_retro.c](engine/rp2_retro.c) with direct `libasound.so.2` blocking ALSA output at native MT6580 `48000 Hz` with linear resampling for both NES and GBA cores.
 - **YouTube audio:** Built [os/src/rp2_pcm_play.c](os/src/rp2_pcm_play.c) (`rp2-pcm-play`) with direct `libasound.so.2` playback, live volume scaling, `-8.5 dB` headroom, and native MT6580 `48000 Hz` output in [os/usr/bin/rp2-yt-play](os/usr/bin/rp2-yt-play).
 - **HOME menu navigation:** Added analog stick polling in the `HOME` pause menu of [engine/rp2_retro.c](engine/rp2_retro.c).
 - **Wake recovery:** Re-initialized Wi-Fi (`rp2-wifi init`) and audio (`rp2-audio init`) after waking from deep `mem` suspend in [ui/pocket_ui.c](ui/pocket_ui.c).
