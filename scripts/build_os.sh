@@ -52,6 +52,10 @@ docker run --rm --platform=linux/arm/v7 \
       /work/engine/rp2_retro.c -ldl -lm -o /work/build/rp2-retro
     strip /work/build/rp2-retro
 
+    gcc -O2 -mcpu=cortex-a7 -mfpu=neon-vfpv4 -mfloat-abi=hard \
+      /work/os/src/rp2_pcm_play.c -ldl -o /work/build/rp2-pcm-play
+    strip /work/build/rp2-pcm-play
+
     echo "--- [3/4] Building initramfs.cpio.gz ---"
     rm -rf /work/build/initramfs_root/*
     mkdir -p /work/build/initramfs_root/bin /work/build/initramfs_root/proc \
@@ -142,6 +146,8 @@ EOF
     fi
     cp /work/build/rp2-retro /work/build/staging/usr/bin/rp2-retro
     chmod 755 /work/build/staging/usr/bin/rp2-retro
+    cp /work/build/rp2-pcm-play /work/build/staging/usr/bin/rp2-pcm-play
+    chmod 755 /work/build/staging/usr/bin/rp2-pcm-play
     if [ -f /work/build/fceumm_libretro.so ]; then
       cp /work/build/fceumm_libretro.so /work/build/staging/usr/lib/libretro/fceumm_libretro.so
     fi
