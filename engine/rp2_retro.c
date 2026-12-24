@@ -157,7 +157,10 @@ static int (*g_snd_drop)(void *) = NULL;
 static int (*g_snd_prepare)(void *) = NULL;
 static int (*g_snd_close)(void *) = NULL;
 static int g_in_rate = 44100;
+static int g_out_rate = 48000;
 static double g_resamp_pos = 0.0;
+static int16_t g_prev_l = 0;
+static int16_t g_prev_r = 0;
 
 static int g_shot_mode = 0;
 static int g_shot_target = 0;
@@ -431,7 +434,8 @@ static void start_audio(int rate) {
         g_alsa_pcm = NULL;
         return;
     }
-    if (g_snd_set_params(g_alsa_pcm, 2, 3, 2, (unsigned int)rate, 1, 60000) != 0) {
+    g_out_rate = 48000;
+    if (g_snd_set_params(g_alsa_pcm, 2, 3, 2, (unsigned int)g_out_rate, 1, 60000) != 0) {
         g_snd_close(g_alsa_pcm);
         g_alsa_pcm = NULL;
     }
@@ -628,15 +632,44 @@ static size_t audio_batch_cb(const int16_t *data, size_t frames) {
     if (g_skip_av || !data || frames == 0) return frames;
     if (g_alsa_pcm) {
         int16_t buf[2048];
-        size_t off = 0;
-        while (off < frames) {
-            size_t chunk = frames - off;
-            if (chunk > 1024) chunk = 1024;
-            for (size_t i = 0; i < chunk * 2; i++) {
-                buf[i] = scale_sample(data[off * 2 + i]);
+        if (g_in_rate == g_out_rate) {
+            size_t off = 0;
+            while (off < frames) {
+                size_t chunk = frames - off;
+                if (chunk > 1024) chunk = 1024;
+                for (size_t i = 0; i < chunk * 2; i++) {
+                    buf[i] = scale_sample(data[off * 2 + i]);
+                }
+                write_alsa_frames(buf, chunk);
+                off += chunk;
             }
-            write_alsa_frames(buf, chunk);
-            off += chunk;
+        } else {
+            double step = (double)g_in_rate / (double)g_out_rate;
+            size_t out_n = 0;
+            while (g_resamp_pos < (double)frames) {
+                int i0 = (int)g_resamp_pos;
+                double frac = g_resamp_pos - (double)i0;
+                int16_t l0 = (i0 < 0) ? g_prev_l : data[i0 * 2 + 0];
+                int16_t r0 = (i0 < 0) ? g_prev_r : data[i0 * 2 + 1];
+                int i1 = i0 + 1;
+                if (i1 >= (int)frames) i1 = (int)frames - 1;
+                int16_t l1 = data[i1 * 2 + 0];
+                int16_t r1 = data[i1 * 2 + 1];
+                int32_t sl = (int32_t)((double)l0 + ((double)l1 - (double)l0) * frac);
+                int32_t sr = (int32_t)((double)r0 + ((double)r1 - (double)r0) * frac);
+                buf[out_n * 2 + 0] = scale_sample((int16_t)sl);
+                buf[out_n * 2 + 1] = scale_sample((int16_t)sr);
+                out_n++;
+                g_resamp_pos += step;
+                if (out_n == 1024) {
+                    write_alsa_frames(buf, out_n);
+                    out_n = 0;
+                }
+            }
+            g_resamp_pos -= (double)frames;
+            g_prev_l = data[(frames - 1) * 2 + 0];
+            g_prev_r = data[(frames - 1) * 2 + 1];
+            if (out_n > 0) write_alsa_frames(buf, out_n);
         }
         return frames;
     }
