@@ -1364,6 +1364,8 @@ static void enter_sleep_mode(Framebuffer *fb, int in_fds[MAX_EVENTS], int in_cnt
         write_sysfs("/sys/class/android_usb/android0/enable", "0");
         usleep(120000);
         write_sysfs("/sys/class/android_usb/android0/enable", "1");
+        (void)system("/usr/bin/rp2-audio init >/dev/null 2>&1 &");
+        (void)system("/usr/bin/rp2-wifi init >/dev/null 2>&1 &");
     }
 }
 

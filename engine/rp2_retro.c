@@ -148,6 +148,8 @@ static int g_skip_av = 0;
 
 static int g_aud_fd = -1;
 static pid_t g_aud_pid = -1;
+static int g_in_rate = 44100;
+static double g_resamp_pos = 0.0;
 
 static int g_shot_mode = 0;
 static int g_shot_target = 0;
@@ -390,6 +392,8 @@ static void init_input(void) {
 
 static void start_audio(int rate) {
     if (g_shot_mode || rate <= 0) return;
+    g_in_rate = rate;
+    g_resamp_pos = 0.0;
     if (access("/tmp/rp2_bt_audio", W_OK) == 0) {
         int bfd = open("/tmp/rp2_bt_audio", O_WRONLY | O_NONBLOCK);
         if (bfd >= 0) {
@@ -398,6 +402,10 @@ static void start_audio(int rate) {
         }
     }
     if (access("/dev/snd/pcmC0D0p", F_OK) != 0 || access("/usr/bin/aplay", X_OK) != 0) return;
+    (void)system("/usr/bin/rp2-audio init >/dev/null 2>&1");
+    char vcmd[64];
+    snprintf(vcmd, sizeof(vcmd), "/usr/bin/rp2-audio vol %d >/dev/null 2>&1", g_vol);
+    (void)system(vcmd);
     int pfd[2];
     if (pipe(pfd) != 0) return;
     pid_t pid = fork();
@@ -408,10 +416,8 @@ static void start_audio(int rate) {
         close(pfd[0]);
         int dn = open("/dev/null", O_WRONLY);
         if (dn >= 0) { dup2(dn, STDOUT_FILENO); dup2(dn, STDERR_FILENO); close(dn); }
-        char rstr[16];
-        snprintf(rstr, sizeof(rstr), "%d", rate);
         execl("/usr/bin/aplay", "aplay", "-q", "-D", "hw:0,0", "-f", "S16_LE",
-              "-r", rstr, "-c", "2", "-t", "raw", "--buffer-time=40000", (char *)NULL);
+              "-r", "44100", "-c", "2", "-t", "raw", (char *)NULL);
         _exit(127);
     }
     close(pfd[0]);
@@ -597,16 +603,39 @@ static void audio_sample_cb(int16_t left, int16_t right) {
 static size_t audio_batch_cb(const int16_t *data, size_t frames) {
     if (!g_skip_av && g_aud_fd >= 0 && data && frames > 0) {
         int16_t buf[2048];
-        size_t off = 0;
-        while (off < frames) {
-            size_t chunk = frames - off;
-            if (chunk > 1024) chunk = 1024;
-            for (size_t i = 0; i < chunk * 2; i++) {
-                buf[i] = scale_sample(data[off * 2 + i]);
+        if (g_in_rate == 44100) {
+            size_t off = 0;
+            while (off < frames) {
+                size_t chunk = frames - off;
+                if (chunk > 1024) chunk = 1024;
+                for (size_t i = 0; i < chunk * 2; i++) {
+                    buf[i] = scale_sample(data[off * 2 + i]);
+                }
+                ssize_t w = write(g_aud_fd, buf, chunk * 4);
+                (void)w;
+                off += chunk;
             }
-            ssize_t w = write(g_aud_fd, buf, chunk * 4);
-            (void)w;
-            off += chunk;
+        } else {
+            double step = (double)g_in_rate / 44100.0;
+            size_t out_n = 0;
+            while (g_resamp_pos < (double)frames) {
+                size_t idx = (size_t)g_resamp_pos;
+                if (idx >= frames) idx = frames - 1;
+                buf[out_n * 2 + 0] = scale_sample(data[idx * 2 + 0]);
+                buf[out_n * 2 + 1] = scale_sample(data[idx * 2 + 1]);
+                out_n++;
+                g_resamp_pos += step;
+                if (out_n == 1024) {
+                    ssize_t w = write(g_aud_fd, buf, out_n * 4);
+                    (void)w;
+                    out_n = 0;
+                }
+            }
+            g_resamp_pos -= (double)frames;
+            if (out_n > 0) {
+                ssize_t w = write(g_aud_fd, buf, out_n * 4);
+                (void)w;
+            }
         }
     }
     return frames;
@@ -868,6 +897,9 @@ static int run_home_menu(const char *state_path,
                         else if (j == SPECIAL_HOME) h = 1;
                     }
                 }
+                int ay = (int)cur[RP2_GPIO_N + 1] - (int)g_rp2_base[RP2_GPIO_N + 1];
+                if (ay < -30) d = 1;
+                else if (ay > 30) u = 1;
             }
         }
         for (int i = 0; i < g_ev_cnt; i++) {
