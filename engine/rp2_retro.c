@@ -147,7 +147,15 @@ static int g_ff_prev_dn = 0;
 static int g_skip_av = 0;
 
 static int g_aud_fd = -1;
-static pid_t g_aud_pid = -1;
+static void *g_alsa_lib = NULL;
+static void *g_alsa_pcm = NULL;
+static int (*g_snd_open)(void **, const char *, int, int) = NULL;
+static int (*g_snd_set_params)(void *, int, int, unsigned int, unsigned int, int, unsigned int) = NULL;
+static long (*g_snd_writei)(void *, const void *, unsigned long) = NULL;
+static int (*g_snd_recover)(void *, int, int) = NULL;
+static int (*g_snd_drop)(void *) = NULL;
+static int (*g_snd_prepare)(void *) = NULL;
+static int (*g_snd_close)(void *) = NULL;
 static int g_in_rate = 44100;
 static double g_resamp_pos = 0.0;
 
@@ -401,45 +409,42 @@ static void start_audio(int rate) {
             return;
         }
     }
-    if (access("/dev/snd/pcmC0D0p", F_OK) != 0 || access("/usr/bin/aplay", X_OK) != 0) return;
+    if (access("/dev/snd/pcmC0D0p", F_OK) != 0) return;
     (void)system("/usr/bin/rp2-audio init >/dev/null 2>&1");
     char vcmd[64];
     snprintf(vcmd, sizeof(vcmd), "/usr/bin/rp2-audio vol %d >/dev/null 2>&1", g_vol);
     (void)system(vcmd);
-    int pfd[2];
-    if (pipe(pfd) != 0) return;
-    pid_t pid = fork();
-    if (pid == 0) {
-        setpgid(0, 0);
-        close(pfd[1]);
-        dup2(pfd[0], STDIN_FILENO);
-        close(pfd[0]);
-        int dn = open("/dev/null", O_WRONLY);
-        if (dn >= 0) { dup2(dn, STDOUT_FILENO); dup2(dn, STDERR_FILENO); close(dn); }
-        execl("/usr/bin/aplay", "aplay", "-q", "-D", "hw:0,0", "-f", "S16_LE",
-              "-r", "44100", "-c", "2", "-t", "raw", (char *)NULL);
-        _exit(127);
+
+    g_alsa_lib = dlopen("/usr/lib/libasound.so.2", RTLD_LAZY);
+    if (!g_alsa_lib) g_alsa_lib = dlopen("libasound.so.2", RTLD_LAZY);
+    if (!g_alsa_lib) return;
+    g_snd_open = dlsym(g_alsa_lib, "snd_pcm_open");
+    g_snd_set_params = dlsym(g_alsa_lib, "snd_pcm_set_params");
+    g_snd_writei = dlsym(g_alsa_lib, "snd_pcm_writei");
+    g_snd_recover = dlsym(g_alsa_lib, "snd_pcm_recover");
+    g_snd_drop = dlsym(g_alsa_lib, "snd_pcm_drop");
+    g_snd_prepare = dlsym(g_alsa_lib, "snd_pcm_prepare");
+    g_snd_close = dlsym(g_alsa_lib, "snd_pcm_close");
+    if (!g_snd_open || !g_snd_set_params || !g_snd_writei || !g_snd_recover || !g_snd_close) return;
+
+    if (g_snd_open(&g_alsa_pcm, "hw:0,0", 0, 0) != 0) {
+        g_alsa_pcm = NULL;
+        return;
     }
-    close(pfd[0]);
-    if (pid > 0) {
-        g_aud_pid = pid;
-        g_aud_fd = pfd[1];
-        int fl = fcntl(g_aud_fd, F_GETFL, 0);
-        fcntl(g_aud_fd, F_SETFL, fl | O_NONBLOCK);
-    } else {
-        close(pfd[1]);
+    if (g_snd_set_params(g_alsa_pcm, 2, 3, 2, (unsigned int)rate, 1, 60000) != 0) {
+        g_snd_close(g_alsa_pcm);
+        g_alsa_pcm = NULL;
     }
 }
 
 static void stop_audio(void) {
     if (g_aud_fd >= 0) { close(g_aud_fd); g_aud_fd = -1; }
-    if (g_aud_pid > 0) {
-        kill(-g_aud_pid, SIGTERM);
-        usleep(30000);
-        kill(-g_aud_pid, SIGKILL);
-        waitpid(g_aud_pid, NULL, 0);
-        g_aud_pid = -1;
+    if (g_alsa_pcm) {
+        if (g_snd_drop) g_snd_drop(g_alsa_pcm);
+        if (g_snd_close) g_snd_close(g_alsa_pcm);
+        g_alsa_pcm = NULL;
     }
+    if (g_alsa_lib) { dlclose(g_alsa_lib); g_alsa_lib = NULL; }
 }
 
 static bool env_cb(unsigned cmd, void *data) {
@@ -593,15 +598,49 @@ static inline int16_t scale_sample(int16_t s) {
     return (int16_t)(((int32_t)s * gain) >> 8);
 }
 
+static void write_alsa_frames(const int16_t *buf, size_t frames) {
+    if (!g_alsa_pcm || !g_snd_writei || frames == 0) return;
+    size_t off = 0;
+    while (off < frames) {
+        long w = g_snd_writei(g_alsa_pcm, buf + off * 2, (unsigned long)(frames - off));
+        if (w < 0) {
+            if (g_snd_recover(g_alsa_pcm, (int)w, 1) < 0) break;
+        } else if (w == 0) {
+            break;
+        } else {
+            off += (size_t)w;
+        }
+    }
+}
+
 static void audio_sample_cb(int16_t left, int16_t right) {
-    if (g_skip_av || g_aud_fd < 0) return;
+    if (g_skip_av) return;
     int16_t s[2] = { scale_sample(left), scale_sample(right) };
-    ssize_t w = write(g_aud_fd, s, sizeof(s));
-    (void)w;
+    if (g_alsa_pcm) {
+        write_alsa_frames(s, 1);
+    } else if (g_aud_fd >= 0) {
+        ssize_t w = write(g_aud_fd, s, sizeof(s));
+        (void)w;
+    }
 }
 
 static size_t audio_batch_cb(const int16_t *data, size_t frames) {
-    if (!g_skip_av && g_aud_fd >= 0 && data && frames > 0) {
+    if (g_skip_av || !data || frames == 0) return frames;
+    if (g_alsa_pcm) {
+        int16_t buf[2048];
+        size_t off = 0;
+        while (off < frames) {
+            size_t chunk = frames - off;
+            if (chunk > 1024) chunk = 1024;
+            for (size_t i = 0; i < chunk * 2; i++) {
+                buf[i] = scale_sample(data[off * 2 + i]);
+            }
+            write_alsa_frames(buf, chunk);
+            off += chunk;
+        }
+        return frames;
+    }
+    if (g_aud_fd >= 0) {
         int16_t buf[2048];
         if (g_in_rate == 44100) {
             size_t off = 0;
@@ -1031,16 +1070,18 @@ int main(int argc, char **argv) {
         g_skip_av = 0;
         if (!g_shot_mode && g_open_menu) {
             g_open_menu = 0;
+            if (g_alsa_pcm && g_snd_drop) g_snd_drop(g_alsa_pcm);
             if (run_home_menu(state_path, r_ser_sz, r_ser, r_unser) == 1) {
                 g_quit = 1;
                 break;
             }
+            if (g_alsa_pcm && g_snd_prepare) g_snd_prepare(g_alsa_pcm);
             next_t = mono_now();
             continue;
         }
         if (!g_shot_mode) {
             if ((g_frame_no % 900) == 0) save_sram(srm_path, r_get_mem, r_get_sz);
-            if (mult == 1) {
+            if (mult == 1 && !g_alsa_pcm) {
                 next_t += frame_dt;
                 double now = mono_now();
                 if (next_t > now) usleep((useconds_t)((next_t - now) * 1e6));
