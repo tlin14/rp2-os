@@ -1623,15 +1623,60 @@ static void goog_open_news(const GoogItem *it) {
     }
 }
 
-static void goog_search(Framebuffer *fb, const char *input) {
+static void goog_launch_netsurf(Framebuffer *fb, const char *url, int in_fds[MAX_EVENTS], int in_cnt) {
+    if (access("/usr/bin/netsurf-fb", X_OK) != 0) {
+        web_open_url(fb, url, 1);
+        return;
+    }
+    goog_draw_loading(fb, "Launching Browser...", url);
+    mkdir("/tmp/.netsurf", 0755);
+    FILE *cf = fopen("/tmp/.netsurf/Choices", "w");
+    if (cf) {
+        fprintf(cf, "ca_bundle:/etc/ssl/certs/ca-certificates.crt\n");
+        fprintf(cf, "window_width:640\n");
+        fprintf(cf, "window_height:480\n");
+        fprintf(cf, "fb_toolbar_layout:blfrcu\n");
+        fprintf(cf, "http_proxy:0\n");
+        fclose(cf);
+    }
+    pid_t pid = fork();
+    if (pid == 0) {
+        setenv("HOME", "/tmp", 1);
+        setenv("NETSURFRES", "/usr/share/netsurf", 1);
+        execl("/usr/bin/netsurf-fb", "netsurf-fb",
+              "-f", "linux", "-w", "640", "-h", "480", "-b", "32",
+              url, (char *)NULL);
+        _exit(127);
+    }
+    if (pid > 0) {
+        int st = 0;
+        waitpid(pid, &st, 0);
+    }
+    usleep(120000);
+    drain_input_events(in_fds, in_cnt);
+}
+
+static void goog_open_wiki_browser(Framebuffer *fb, const char *title, int in_fds[MAX_EVENTS], int in_cnt) {
+    if (access("/usr/bin/netsurf-fb", X_OK) != 0) {
+        goog_open_wiki(fb, title);
+        return;
+    }
+    char enc[200], url[320];
+    goog_url_encode(title, enc, sizeof(enc));
+    for (size_t i = 0; enc[i]; i++) if (enc[i] == '+') enc[i] = '_';
+    snprintf(url, sizeof(url), "https://en.m.wikipedia.org/wiki/%s", enc);
+    goog_launch_netsurf(fb, url, in_fds, in_cnt);
+}
+
+static void goog_search(Framebuffer *fb, const char *input, int in_fds[MAX_EVENTS], int in_cnt) {
     if (strstr(input, "://") != NULL) {
-        web_open_url(fb, input, 1);
+        goog_launch_netsurf(fb, input, in_fds, in_cnt);
         return;
     }
     if (strchr(input, '.') != NULL && strchr(input, ' ') == NULL) {
         char full[256];
         snprintf(full, sizeof(full), "https://%s", input);
-        web_open_url(fb, full, 1);
+        goog_launch_netsurf(fb, full, in_fds, in_cnt);
         return;
     }
 
@@ -3905,7 +3950,7 @@ int main(void) {
                     yt_search(&fb, in_fds, in_cnt, g_custom_prompt);
                 } else if (g_osk_mode == OSK_GOOGLE) {
                     sub = SUB_GOOGLE;
-                    goog_search(&fb, g_custom_prompt);
+                    goog_search(&fb, g_custom_prompt, in_fds, in_cnt);
                 } else {
                     sub = SUB_NONE;
                     focus_main = 1;
@@ -4018,13 +4063,13 @@ int main(void) {
                 } else if (b == UI_B) {
                     g_goog_view = GOOG_HOME;
                 } else if (b == UI_Y && g_goog_query[0]) {
-                    goog_search(&fb, g_goog_query);
+                    goog_search(&fb, g_goog_query, in_fds, in_cnt);
                 } else if (b == UI_A || b == UI_START) {
                     if (g_goog_res_sel < 0 && g_goog_kp_valid) {
-                        goog_open_wiki(&fb, g_goog_kp_title);
+                        goog_open_wiki_browser(&fb, g_goog_kp_title, in_fds, in_cnt);
                     } else if (g_goog_res_sel >= 0 && g_goog_res_sel < g_goog_res_cnt) {
                         GoogItem *it = &g_goog_res[g_goog_res_sel];
-                        if (it->kind == GITEM_WIKI) goog_open_wiki(&fb, it->target);
+                        if (it->kind == GITEM_WIKI) goog_open_wiki_browser(&fb, it->target, in_fds, in_cnt);
                         else goog_open_news(it);
                     }
                 }
@@ -4033,8 +4078,8 @@ int main(void) {
                 else if (b == UI_DOWN) g_web_scroll++;
                 else if (b == UI_LEFT && g_web_link_cnt > 0) g_web_link_sel = (g_web_link_sel + g_web_link_cnt - 1) % g_web_link_cnt;
                 else if (b == UI_RIGHT && g_web_link_cnt > 0) g_web_link_sel = (g_web_link_sel + 1) % g_web_link_cnt;
-                else if (b == UI_A && g_web_link_cnt > 0) web_open_url(&fb, g_web_links[g_web_link_sel].url, 1);
-                else if (b == UI_Y && g_web_topic_query[0]) goog_search(&fb, g_web_topic_query);
+                else if (b == UI_A && g_web_link_cnt > 0) goog_launch_netsurf(&fb, g_web_links[g_web_link_sel].url, in_fds, in_cnt);
+                else if (b == UI_Y && g_web_topic_query[0]) goog_search(&fb, g_web_topic_query, in_fds, in_cnt);
                 else if (b == UI_B) {
                     if (g_web_hist_cnt > 0) web_open_url(&fb, g_web_hist[--g_web_hist_cnt], 0);
                     else g_goog_view = g_goog_prev_view;

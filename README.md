@@ -25,7 +25,7 @@ PocketOS is a standalone ARMv7 Linux operating system for the **Retroid Pocket 2
 - Real ROM-captured preview screenshots in the **Games** browser with four built-in NES classics (Tetris, Contra, The Legend of Kage, Circus Charlie) bundled in `/usr/share/roms/nes/` plus Pokemon Emerald (GBA).
 
 ### 3. Native Apps
-- **Google:** Mobile-style native Google app with pill search bar, live Google News Discover topic feeds (`Discover`, `Tech`, `Science`, `Sports`, `Business`), Search Results (`All`, `News`, `Wiki`), Wikipedia Knowledge Panels, and a clean article/webpage reader.
+- **Google + NetSurf Engine:** Mobile-style native Google app with pill search bar, live Google News Discover topic feeds (`Discover`, `Tech`, `Science`, `Sports`, `Business`), Search Results (`All`, `News`, `Wiki`), Knowledge Panels, and full visual webpage rendering (HTML, CSS, PNG/JPEG/GIF/SVG images) via a custom ARMv7 **NetSurf 3.11** framebuffer engine with analog-stick mouse cursor.
 - **YouTube:** Live US search via InnerTube API, JPEG cover thumbnails, smooth 24 fps hardware-scaled video via minimal Cortex-A7 NEON `ffmpeg`, stereo audio, seek (`L1`/`R1`), and prev/next video (`L2`/`R2`).
 - **Input Tester:** Verifies every button, analog stick, volume key, and power key.
 - **Game of Life:** Native cellular automaton demo on `/dev/fb0`.

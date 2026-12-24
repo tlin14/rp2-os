@@ -160,6 +160,15 @@ EOF
       cp /work/build/ffmpeg /work/build/staging/usr/bin/ffmpeg
       chmod 755 /work/build/staging/usr/bin/ffmpeg
     fi
+    if [ -x /work/build/netsurf-install/usr/bin/netsurf-fb ]; then
+      cp /work/build/netsurf-install/usr/bin/netsurf-fb /work/build/staging/usr/bin/netsurf-fb
+      chmod 755 /work/build/staging/usr/bin/netsurf-fb
+      mkdir -p /work/build/staging/usr/share/netsurf
+      cp -r /work/build/netsurf-install/usr/share/netsurf/* /work/build/staging/usr/share/netsurf/
+      for nlib in /work/build/netsurf-libs/*.so*; do
+        [ -f "$nlib" ] && cp -L "$nlib" /work/build/staging/usr/lib/ 2>/dev/null || true
+      done
+    fi
     echo "rp2os" > /work/build/staging/etc/hostname
 
     rm -f /work/build/rootfs.ext4
