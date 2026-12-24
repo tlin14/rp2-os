@@ -1,0 +1,2417 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>PocketOS — Monospace Precision HD Spec</title>
+<style>
+  :root {
+    --page-bg: #050806;
+    --page-surface: #0b110d;
+    --page-border: #173321;
+    --page-text: #d9ffe6;
+    --page-dim: #669977;
+    --page-accent: #00ff66;
+    --scale: 1.5;
+  }
+
+  * {
+    box-sizing: border-box;
+    margin: 0;
+    padding: 0;
+    user-select: none;
+  }
+
+  body {
+    background: var(--page-bg);
+    color: var(--page-text);
+    font-family: -apple-system, BlinkMacSystemFont, "Inter", "SF Pro Display", "Segoe UI", sans-serif;
+    min-height: 100vh;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    padding: 22px 20px 40px;
+    gap: 18px;
+  }
+
+  .topbar {
+    width: 100%;
+    max-width: 1120px;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 14px;
+    padding-bottom: 14px;
+    border-bottom: 1px solid var(--page-border);
+  }
+
+  .brand {
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+  }
+
+  .brand h1 {
+    font-size: 18px;
+    font-weight: 600;
+    letter-spacing: -0.02em;
+    display: flex;
+    align-items: center;
+    gap: 10px;
+  }
+
+  .selected-badge {
+    font-family: ui-monospace, "SF Mono", Menlo, monospace;
+    font-size: 11px;
+    font-weight: 700;
+    padding: 2px 8px;
+    border-radius: 4px;
+    background: rgba(0, 255, 102, 0.16);
+    color: #00ff66;
+    border: 1px solid rgba(0, 255, 102, 0.35);
+  }
+
+  .brand span {
+    font-size: 12px;
+    color: var(--page-dim);
+  }
+
+  .mod-jump {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+
+  .tab-btn {
+    background: var(--page-surface);
+    color: var(--page-dim);
+    border: 1px solid var(--page-border);
+    border-radius: 6px;
+    padding: 7px 13px;
+    font-family: ui-monospace, "SF Mono", Menlo, monospace;
+    font-size: 12px;
+    font-weight: 600;
+    cursor: pointer;
+    display: flex;
+    align-items: center;
+    gap: 7px;
+  }
+
+  .tab-btn:hover {
+    color: var(--page-text);
+    border-color: #36493b;
+  }
+
+  .tab-btn.active {
+    background: #17231c;
+    color: #ffffff;
+    border-color: var(--page-accent);
+  }
+
+  .tab-num {
+    font-size: 10px;
+    padding: 1px 5px;
+    border-radius: 3px;
+    background: rgba(255,255,255,0.08);
+    color: var(--page-dim);
+  }
+
+  .tab-btn.active .tab-num {
+    background: var(--page-accent);
+    color: #080a09;
+    font-weight: 700;
+  }
+
+  .toolbar {
+    width: 100%;
+    max-width: 1120px;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+  }
+
+  .controls-group {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+  }
+
+  .pill-btn {
+    background: var(--page-surface);
+    color: var(--page-dim);
+    border: 1px solid var(--page-border);
+    border-radius: 6px;
+    padding: 6px 11px;
+    font-size: 12px;
+    font-weight: 500;
+    cursor: pointer;
+  }
+
+  .pill-btn:hover {
+    color: var(--page-text);
+  }
+
+  .pill-btn.active {
+    background: #e6efe8;
+    color: #080a09;
+    border-color: #e6efe8;
+  }
+
+  .kbd-hint {
+    font-size: 12px;
+    color: var(--page-dim);
+    display: flex;
+    align-items: center;
+    gap: 9px;
+    flex-wrap: wrap;
+  }
+
+  .kbd-hint kbd {
+    font-family: ui-monospace, "SF Mono", Menlo, monospace;
+    font-size: 11px;
+    background: var(--page-surface);
+    border: 1px solid var(--page-border);
+    border-radius: 4px;
+    padding: 2px 6px;
+    color: var(--page-text);
+  }
+
+  .stage-wrap {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 18px;
+    width: 100%;
+  }
+
+  .device-shell {
+    background: #181c1a;
+    border: 1px solid #2a342e;
+    border-radius: 28px;
+    padding: 20px 26px;
+    box-shadow: 0 28px 80px rgba(0, 0, 0, 0.65), inset 0 1px 0 rgba(255, 255, 255, 0.05);
+    display: flex;
+    align-items: center;
+    gap: 22px;
+  }
+
+  .device-shell.frameless {
+    background: transparent;
+    border-color: transparent;
+    box-shadow: none;
+    padding: 0;
+  }
+
+  .device-shell.frameless .side-pad {
+    display: none;
+  }
+
+  .side-pad {
+    width: 96px;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: space-between;
+    gap: 18px;
+  }
+
+  .hw-btn {
+    background: #232a26;
+    border: 1px solid #35413a;
+    color: #c6d4ca;
+    font-family: ui-monospace, "SF Mono", Menlo, monospace;
+    font-size: 11px;
+    font-weight: 700;
+    cursor: pointer;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+  }
+
+  .hw-btn:active {
+    transform: scale(0.94);
+    background: #36453d;
+  }
+
+  .hw-shoulder {
+    width: 48px;
+    height: 24px;
+    border-radius: 6px;
+  }
+
+  .dpad {
+    display: grid;
+    grid-template-columns: repeat(3, 28px);
+    grid-template-rows: repeat(3, 28px);
+    gap: 2px;
+  }
+
+  .dpad .hw-btn {
+    border-radius: 5px;
+    font-size: 12px;
+  }
+
+  .dpad-center {
+    background: #1b211e;
+    border-radius: 4px;
+  }
+
+  .abxy {
+    display: grid;
+    grid-template-columns: repeat(3, 28px);
+    grid-template-rows: repeat(3, 28px);
+    gap: 2px;
+  }
+
+  .abxy .hw-btn {
+    border-radius: 50%;
+  }
+
+  .hw-pill {
+    width: 68px;
+    height: 22px;
+    border-radius: 99px;
+    font-size: 10px;
+  }
+
+  .screen-bezel {
+    background: #040504;
+    padding: 10px;
+    border-radius: 12px;
+    border: 1px solid #28332c;
+  }
+
+  .screen-scaler {
+    width: calc(640px * var(--scale));
+    height: calc(480px * var(--scale));
+    position: relative;
+    overflow: hidden;
+    border-radius: 4px;
+  }
+
+  #screen {
+    width: 640px;
+    height: 480px;
+    transform: scale(var(--scale));
+    transform-origin: top left;
+    position: relative;
+    overflow: hidden;
+    -webkit-font-smoothing: antialiased;
+  }
+
+  .brief-card {
+    width: 100%;
+    max-width: 1120px;
+    background: var(--page-surface);
+    border: 1px solid var(--page-border);
+    border-radius: 12px;
+    padding: 16px 20px;
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 18px;
+  }
+
+  @media (max-width: 860px) {
+    .brief-card {
+      grid-template-columns: 1fr;
+    }
+  }
+
+  .brief-col h3 {
+    font-family: ui-monospace, "SF Mono", Menlo, monospace;
+    font-size: 11px;
+    text-transform: uppercase;
+    letter-spacing: 0.06em;
+    color: var(--page-accent);
+    margin-bottom: 6px;
+  }
+
+  .brief-col p {
+    font-size: 12px;
+    line-height: 1.5;
+    color: #c8d6cc;
+  }
+
+  .os {
+    background: #060907;
+    color: #d8ffe5;
+    font-family: ui-monospace, "SF Mono", Menlo, monospace;
+    width: 100%;
+    height: 100%;
+    display: flex;
+    flex-direction: column;
+    position: relative;
+    overflow: hidden;
+  }
+
+  .os.light {
+    background: #f3f5f1;
+    color: #141915;
+  }
+
+  .os > *:not(.game-bg-stack):not(.game-scrim) {
+    position: relative;
+    z-index: 2;
+  }
+
+  .game-bg-stack {
+    position: absolute;
+    inset: 0;
+    z-index: 0;
+    overflow: hidden;
+  }
+
+  .game-bg-slide {
+    position: absolute;
+    inset: -12px;
+    background-size: cover;
+    background-position: center;
+    image-rendering: pixelated;
+    opacity: 0;
+    transform: scale(1.08);
+    transition: opacity 0.38s cubic-bezier(0.22, 1, 0.36, 1), transform 0.52s cubic-bezier(0.22, 1, 0.36, 1);
+  }
+
+  .game-bg-slide.active {
+    opacity: 1;
+    transform: scale(1.0);
+  }
+
+  .game-scrim {
+    position: absolute;
+    inset: 0;
+    background: rgba(10, 12, 11, 0.72);
+    z-index: 1;
+  }
+
+  .os.light .game-scrim {
+    background: rgba(243, 245, 241, 0.78);
+  }
+
+  .carousel-stage {
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    padding: 14px 0 12px;
+    overflow: hidden;
+  }
+
+  .carousel-viewport {
+    position: relative;
+    width: 640px;
+    height: 236px;
+    overflow: hidden;
+  }
+
+  .carousel-card {
+    position: absolute;
+    top: 13px;
+    left: 180px;
+    width: 280px;
+    height: 210px;
+    border: 2px solid rgba(255,255,255,0.16);
+    background-size: cover;
+    background-position: center;
+    image-rendering: pixelated;
+    opacity: 0;
+    transition: transform 0.34s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.34s ease, border-color 0.25s ease, box-shadow 0.34s ease;
+    cursor: pointer;
+    overflow: hidden;
+    will-change: transform, opacity;
+  }
+
+  .carousel-card.no-anim {
+    transition: none !important;
+  }
+
+  .carousel-card.active {
+    opacity: 1;
+    border-color: #00ff66;
+    box-shadow: 0 18px 40px rgba(0, 0, 0, 0.72), 0 0 0 1px rgba(0, 255, 102, 0.4);
+  }
+
+  .os.light .carousel-card.active {
+    border-color: #008a38;
+    box-shadow: 0 14px 34px rgba(0, 0, 0, 0.25), 0 0 0 1px rgba(0, 138, 56, 0.35);
+  }
+
+  .carousel-pip {
+    position: absolute;
+    right: 8px;
+    bottom: 8px;
+    width: 96px;
+    height: 68px;
+    border: 1px solid rgba(0, 255, 102, 0.75);
+    background-size: cover;
+    background-position: center;
+    image-rendering: pixelated;
+    box-shadow: 0 6px 16px rgba(0,0,0,0.65);
+    opacity: 0;
+    transform: translateY(6px);
+    transition: opacity 0.28s ease, transform 0.28s ease;
+  }
+
+  .carousel-card.active .carousel-pip {
+    opacity: 1;
+    transform: translateY(0);
+  }
+
+  .carousel-tag {
+    position: absolute;
+    left: 8px;
+    top: 8px;
+    padding: 2px 7px;
+    background: rgba(10, 12, 11, 0.82);
+    border: 1px solid rgba(0, 255, 102, 0.45);
+    color: #00ff66;
+    font-size: 10px;
+    font-weight: 700;
+  }
+
+  .carousel-dots {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+    margin-top: 2px;
+  }
+
+  .carousel-dot {
+    width: 16px;
+    height: 3px;
+    background: rgba(255,255,255,0.22);
+    transition: width 0.24s ease, background 0.24s ease;
+  }
+
+  .os.light .carousel-dot {
+    background: rgba(0,0,0,0.2);
+  }
+
+  .carousel-dot.active {
+    width: 34px;
+    background: #00ff66;
+  }
+
+  .os.light .carousel-dot.active {
+    background: #008a38;
+  }
+
+  .carousel-meta {
+    margin: 0 18px;
+    padding: 12px 14px;
+    border: 1px solid rgba(0, 255, 102, 0.28);
+    background: rgba(10, 12, 11, 0.72);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 16px;
+  }
+
+  .os.light .carousel-meta {
+    background: rgba(243, 245, 241, 0.82);
+    border-color: rgba(0, 138, 56, 0.3);
+  }
+
+  .os-top {
+    height: 38px;
+    padding: 0 14px;
+    border-bottom: 1px solid #173321;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    font-size: 12px;
+  }
+
+  .os.light .os-top {
+    border-bottom-color: #c4cfc6;
+  }
+
+  .os-mods {
+    display: flex;
+    gap: 6px;
+  }
+
+  .os-mod {
+    padding: 4px 8px;
+    opacity: 0.45;
+    cursor: pointer;
+  }
+
+  .os-mod.active {
+    background: #00ff66;
+    color: #0a0c0b;
+    opacity: 1;
+    font-weight: 700;
+  }
+
+  .os.light .os-mod.active {
+    background: #008a38;
+    color: #ffffff;
+  }
+
+  .os-body {
+    flex: 1;
+    display: grid;
+    grid-template-columns: 238px 1fr;
+    overflow: hidden;
+  }
+
+  .os-left {
+    border-right: 1px solid #173321;
+    display: flex;
+    flex-direction: column;
+  }
+
+  .os.light .os-left {
+    border-right-color: #c4cfc6;
+  }
+
+  .os-section-lbl {
+    padding: 7px 12px 4px;
+    font-size: 10px;
+    opacity: 0.48;
+    border-bottom: 1px solid rgba(0, 255, 102, 0.08);
+    text-transform: uppercase;
+  }
+
+  .os-item {
+    padding: 9px 12px;
+    font-size: 12px;
+    display: flex;
+    justify-content: space-between;
+    border-bottom: 1px solid rgba(0, 255, 102, 0.08);
+    cursor: pointer;
+  }
+
+  .os.light .os-item {
+    border-bottom-color: rgba(0, 138, 56, 0.1);
+  }
+
+  .os-item.active {
+    background: #00ff66;
+    color: #0a0c0b;
+    font-weight: 700;
+  }
+
+  .os.light .os-item.active {
+    background: #008a38;
+    color: #ffffff;
+  }
+
+  .os-right {
+    padding: 14px 16px;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    overflow: hidden;
+  }
+
+  .os-kv {
+    display: flex;
+    justify-content: space-between;
+    padding: 7px 0;
+    border-bottom: 1px dashed #173321;
+    font-size: 12px;
+  }
+
+  .os.light .os-kv {
+    border-bottom-color: #c4cfc6;
+  }
+
+  .os-foot {
+    height: 32px;
+    padding: 0 14px;
+    border-top: 1px solid #173321;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    font-size: 11px;
+    opacity: 0.72;
+  }
+
+  .os.light .os-foot {
+    border-top-color: #c4cfc6;
+  }
+
+  .ai-pane-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    font-size: 10px;
+    opacity: 0.68;
+    padding-bottom: 8px;
+    border-bottom: 1px solid #173321;
+  }
+
+  .os.light .ai-pane-head {
+    border-bottom-color: #c4cfc6;
+  }
+
+  .ai-q {
+    font-size: 14px;
+    font-weight: 700;
+    margin-top: 10px;
+    line-height: 1.35;
+  }
+
+  .ai-a {
+    font-size: 12px;
+    line-height: 1.55;
+    opacity: 0.86;
+    margin-top: 8px;
+    white-space: pre-line;
+  }
+
+  .starter-list {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    margin-top: 10px;
+  }
+
+  .starter-row {
+    padding: 9px 11px;
+    border: 1px solid #173321;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    cursor: pointer;
+    opacity: 0.78;
+    font-size: 12px;
+  }
+
+  .os.light .starter-row {
+    border-color: #c4cfc6;
+  }
+
+  .starter-row.active {
+    opacity: 1;
+    background: #00ff66;
+    color: #0a0c0b;
+    border-color: #00ff66;
+    font-weight: 700;
+  }
+
+  .os.light .starter-row.active {
+    background: #008a38;
+    color: #ffffff;
+    border-color: #008a38;
+  }
+
+  .net-tag {
+    font-size: 10px;
+    padding: 2px 6px;
+    background: rgba(0, 255, 102, 0.16);
+    color: #00ff66;
+    font-weight: 700;
+  }
+
+  .os.light .net-tag {
+    background: rgba(0, 138, 56, 0.14);
+    color: #008a38;
+  }
+
+  .starter-row.active .net-tag {
+    background: rgba(0,0,0,0.16);
+    color: inherit;
+  }
+
+  .ai-followups {
+    display: flex;
+    gap: 6px;
+    flex-wrap: wrap;
+    padding-top: 10px;
+    border-top: 1px solid #173321;
+  }
+
+  .os.light .ai-followups {
+    border-top-color: #c4cfc6;
+  }
+
+  .ai-chip {
+    padding: 5px 10px;
+    border: 1px solid #173321;
+    font-size: 11px;
+    opacity: 0.72;
+    cursor: pointer;
+  }
+
+  .os.light .ai-chip {
+    border-color: #c4cfc6;
+  }
+
+  .ai-chip.active {
+    background: #00ff66;
+    color: #0a0c0b;
+    border-color: #00ff66;
+    opacity: 1;
+    font-weight: 700;
+  }
+
+  .os.light .ai-chip.active {
+    background: #008a38;
+    color: #ffffff;
+    border-color: #008a38;
+  }
+
+  .game-shots {
+    display: flex;
+    gap: 8px;
+    margin-bottom: 12px;
+  }
+
+  .game-shot {
+    width: 112px;
+    height: 78px;
+    border: 1px solid rgba(52,211,153,0.55);
+    background-size: cover;
+    background-position: center;
+    image-rendering: pixelated;
+    box-shadow: 0 8px 20px rgba(0,0,0,0.55);
+    position: relative;
+    overflow: hidden;
+  }
+
+  .game-shot-lbl {
+    position: absolute;
+    left: 5px;
+    bottom: 4px;
+    font-size: 9px;
+    font-weight: 700;
+    padding: 1px 5px;
+    background: rgba(0,0,0,0.75);
+    color: #ffffff;
+  }
+
+  .app-stage {
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    padding: 14px 16px 12px;
+    gap: 10px;
+    overflow: hidden;
+  }
+
+  .metro-grid {
+    flex: 1;
+    display: grid;
+    grid-template-columns: repeat(5, 1fr);
+    grid-template-rows: repeat(3, 1fr);
+    gap: 7px;
+  }
+
+  .metro-tile {
+    position: relative;
+    padding: 9px 10px;
+    color: #ffffff;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    cursor: pointer;
+    border: 2px solid transparent;
+    opacity: 0.82;
+    transition: transform 0.1s ease, opacity 0.1s ease, border-color 0.1s ease;
+    overflow: hidden;
+  }
+
+  .metro-tile.wide {
+    grid-column: span 2;
+  }
+
+  .metro-tile.soon {
+    opacity: 0.68;
+  }
+
+  .metro-tile.active {
+    opacity: 1;
+    border-color: #00ff66;
+    transform: scale(1.02);
+    box-shadow: 0 0 0 2px rgba(0, 255, 102, 0.35);
+    z-index: 2;
+  }
+
+  .os.light .metro-tile.active {
+    border-color: #008a38;
+    box-shadow: 0 0 0 2px rgba(0, 138, 56, 0.28);
+  }
+
+  .metro-top {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+  }
+
+  .metro-live {
+    font-size: 9px;
+    font-weight: 700;
+    letter-spacing: 0.04em;
+    opacity: 0.88;
+    text-transform: uppercase;
+    padding: 1px 4px;
+    background: rgba(0, 0, 0, 0.22);
+  }
+
+  .metro-bottom {
+    display: flex;
+    flex-direction: column;
+    gap: 1px;
+  }
+
+  .metro-title {
+    font-size: 13px;
+    font-weight: 700;
+    line-height: 1.15;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .metro-sub {
+    font-size: 9px;
+    opacity: 0.84;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .app-info-bar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 14px;
+    padding: 9px 12px;
+    border: 1px solid #173321;
+    background: rgba(0, 255, 102, 0.06);
+  }
+
+  .os.light .app-info-bar {
+    border-color: #c4cfc6;
+    background: rgba(0, 138, 56, 0.06);
+  }
+
+  .sub-overlay {
+    flex: 1;
+    padding: 16px 20px;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    overflow: hidden;
+  }
+
+  .modal-backdrop {
+    position: absolute;
+    inset: 0;
+    background: rgba(0, 0, 0, 0.78);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    z-index: 20;
+  }
+
+  .modal-box {
+    width: 480px;
+    background: #0d110e;
+    color: #dde6df;
+    border: 1px solid #00ff66;
+    padding: 16px 18px;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    box-shadow: 0 20px 50px rgba(0,0,0,0.72);
+  }
+
+  .modal-box.light {
+    background: #f3f5f1;
+    color: #141915;
+    border-color: #008a38;
+  }
+
+  .model-opt {
+    padding: 10px 12px;
+    border: 1px solid #173321;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    cursor: pointer;
+    opacity: 0.72;
+  }
+
+  .modal-box.light .model-opt {
+    border-color: #c4cfc6;
+  }
+
+  .model-opt.active {
+    opacity: 1;
+    background: #00ff66;
+    color: #0a0c0b;
+    border-color: #00ff66;
+    font-weight: 700;
+  }
+
+  .modal-box.light .model-opt.active {
+    background: #008a38;
+    color: #ffffff;
+    border-color: #008a38;
+  }
+
+  .osk-grid {
+    display: grid;
+    grid-template-columns: repeat(10, 1fr);
+    gap: 4px;
+  }
+
+  .osk-key {
+    height: 30px;
+    background: rgba(255,255,255,0.08);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 12px;
+    font-weight: 700;
+    cursor: pointer;
+  }
+
+  .modal-box.light .osk-key {
+    background: rgba(0,0,0,0.07);
+  }
+
+  .osk-key.active {
+    background: #00ff66;
+    color: #0a0c0b;
+  }
+
+  .search-results {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    max-height: 112px;
+    overflow: hidden;
+  }
+
+  .search-row {
+    padding: 6px 10px;
+    border: 1px solid #173321;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    font-size: 11px;
+    cursor: pointer;
+    opacity: 0.78;
+  }
+
+  .modal-box.light .search-row {
+    border-color: #c4cfc6;
+  }
+
+  .search-row.active {
+    opacity: 1;
+    background: rgba(0, 255, 102, 0.2);
+    border-color: #00ff66;
+    font-weight: 700;
+  }
+
+  .modal-box.light .search-row.active {
+    background: rgba(0, 138, 56, 0.14);
+    border-color: #008a38;
+  }
+
+  .boot-overlay {
+    position: absolute;
+    inset: 0;
+    background: #0a0c0b;
+    color: #e6efe8;
+    font-family: ui-monospace, "SF Mono", Menlo, monospace;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    z-index: 40;
+    overflow: hidden;
+    animation: bootFadeOut 0.35s ease 2.15s forwards;
+  }
+
+  .boot-overlay.light {
+    background: #f3f5f1;
+    color: #141915;
+  }
+
+  .boot-word {
+    display: flex;
+    align-items: baseline;
+    gap: 5px;
+    position: relative;
+  }
+
+  .boot-ch {
+    font-size: 44px;
+    font-weight: 900;
+    letter-spacing: 0.06em;
+    opacity: 0;
+    transform: translateY(-28px) scale(1.38);
+    background: linear-gradient(90deg, #ff3b30, #ff9500, #ffcc00, #34c759, #00c7be, #007aff, #af52de, #ff3b30);
+    background-size: 260% 100%;
+    background-position: calc(var(--i) * 14%) 50%;
+    -webkit-background-clip: text;
+    background-clip: text;
+    color: transparent;
+    animation: bootDrop 0.42s cubic-bezier(0.22, 1.38, 0.48, 1) forwards, bootRainbow 1.4s linear 0.1s forwards;
+    animation-delay: calc(var(--i) * 52ms + 90ms), 120ms;
+  }
+
+  .boot-sp {
+    width: 14px;
+  }
+
+  .boot-sweep {
+    position: absolute;
+    top: -12px;
+    bottom: -12px;
+    width: 56px;
+    background: linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.85), transparent);
+    transform: skewX(-22deg) translateX(-120px);
+    opacity: 0;
+    animation: bootSweep 0.52s ease-out 0.66s forwards;
+    pointer-events: none;
+  }
+
+  .boot-emblem {
+    width: 104px;
+    height: 104px;
+    border-radius: 50%;
+    padding: 4px;
+    background: conic-gradient(from 0deg, #ff3b30, #ff9500, #ffcc00, #34c759, #00c7be, #007aff, #af52de, #ff3b30);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    opacity: 0;
+    transform: scale(0.28) rotate(-180deg);
+    box-shadow: 0 0 36px rgba(255, 226, 130, 0.34);
+    animation: bootEmblemIn 0.58s cubic-bezier(0.22, 1.32, 0.45, 1) 0.12s forwards, bootRingSpin 1.8s linear 0.12s forwards;
+  }
+
+  .boot-emblem-inner {
+    width: 100%;
+    height: 100%;
+    border-radius: 50%;
+    background: #0a0c0b;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+  }
+
+  .boot-overlay.light .boot-emblem-inner {
+    background: #f3f5f1;
+  }
+
+  .boot-spark-spin {
+    width: 58px;
+    height: 58px;
+    filter: drop-shadow(0 0 12px rgba(255, 236, 153, 0.95));
+    animation: bootSparkSpin 1.65s cubic-bezier(0.2, 0.9, 0.3, 1) 0.14s forwards;
+  }
+
+  .boot-overlay.light .boot-spark-spin {
+    filter: drop-shadow(0 2px 8px rgba(0, 122, 255, 0.35));
+  }
+
+  @keyframes bootEmblemIn {
+    0% { opacity: 0; transform: scale(0.3) rotate(-180deg); }
+    70% { opacity: 1; transform: scale(1.08) rotate(20deg); }
+    100% { opacity: 1; transform: scale(1) rotate(0deg); }
+  }
+
+  @keyframes bootRingSpin {
+    0% { filter: hue-rotate(0deg); }
+    100% { filter: hue-rotate(360deg); }
+  }
+
+  @keyframes bootSparkSpin {
+    0% { transform: scale(0.4) rotate(0deg); }
+    55% { transform: scale(1.18) rotate(420deg); }
+    80% { transform: scale(0.95) rotate(520deg); }
+    100% { transform: scale(1) rotate(540deg); }
+  }
+
+  .boot-line {
+    width: 0;
+    height: 3px;
+    background: linear-gradient(90deg, #ff3b30, #ff9500, #ffcc00, #34c759, #00c7be, #007aff, #af52de);
+    margin-top: 10px;
+    animation: bootLine 0.46s cubic-bezier(0.22, 1, 0.36, 1) 0.86s forwards;
+  }
+
+  @keyframes bootRainbow {
+    0% { background-position: 0% 50%; }
+    100% { background-position: 100% 50%; }
+  }
+
+  .boot-sub {
+    margin-top: 14px;
+    font-size: 11px;
+    letter-spacing: 0.22em;
+    opacity: 0;
+    transform: translateY(6px);
+    animation: bootSub 0.38s ease 1.05s forwards;
+  }
+
+  .boot-ver {
+    position: absolute;
+    bottom: 22px;
+    font-size: 10px;
+    letter-spacing: 0.14em;
+    opacity: 0;
+    animation: bootSub 0.35s ease 1.18s forwards;
+    color: #7f9484;
+  }
+
+  @keyframes bootDrop {
+    0% { opacity: 0; transform: translateY(-28px) scale(1.35); }
+    65% { opacity: 1; transform: translateY(5px) scale(0.94); }
+    100% { opacity: 1; transform: translateY(0) scale(1); }
+  }
+
+  @keyframes bootSweep {
+    0% { opacity: 0; transform: skewX(-20deg) translateX(-40px); }
+    30% { opacity: 1; }
+    100% { opacity: 0; transform: skewX(-20deg) translateX(340px); }
+  }
+
+  @keyframes bootSpark {
+    0% { opacity: 0; transform: scale(0) rotate(0deg); }
+    35% { opacity: 1; transform: scale(1.25) rotate(45deg); }
+    70% { opacity: 1; transform: scale(0.9) rotate(90deg); }
+    100% { opacity: 0; transform: scale(1.5) rotate(135deg); }
+  }
+
+  @keyframes bootLine {
+    0% { width: 0; opacity: 0; }
+    100% { width: 324px; opacity: 1; }
+  }
+
+  @keyframes bootSub {
+    0% { opacity: 0; transform: translateY(6px); }
+    100% { opacity: 0.78; transform: translateY(0); }
+  }
+
+  @keyframes bootFadeOut {
+    0% { opacity: 1; }
+    100% { opacity: 0; pointer-events: none; }
+  }
+</style>
+</head>
+<body>
+
+<div class="topbar">
+  <div class="brand">
+    <h1>PocketOS — Monospace Precision <span class="selected-badge">FINAL SELECTION</span></h1>
+    <span>640×480 Native Framebuffer UI Spec · Retroid Pocket 2</span>
+  </div>
+  <div class="mod-jump" id="modJump"></div>
+</div>
+
+<div class="toolbar">
+  <div class="controls-group">
+    <button class="pill-btn" data-scale="1">1× (640×480)</button>
+    <button class="pill-btn active" data-scale="1.5">1.5× HD</button>
+    <button class="pill-btn" data-scale="1.75">1.75× Large</button>
+    <button class="pill-btn" id="themeToggle">Theme: Dark</button>
+    <button class="pill-btn active" id="bezelToggle">RP2 Controls: On</button>
+    <button class="pill-btn" id="bootReplayBtn" style="border-color:#00ff66;color:#00ff66;">▶ Replay Boot</button>
+  </div>
+  <div class="kbd-hint">
+    <span><kbd>←</kbd><kbd>→</kbd> / <kbd>Q</kbd><kbd>E</kbd> Module</span>
+    <span><kbd>↑</kbd><kbd>↓</kbd> Navigate</span>
+    <span><kbd>Enter</kbd> A</span>
+    <span><kbd>Esc</kbd> B</span>
+    <span><kbd>Tab</kbd> SELECT (Search)</span>
+    <span><kbd>Y</kbd> AI Model</span>
+    <span><kbd>X</kbd> AI Type</span>
+  </div>
+</div>
+
+<div class="stage-wrap">
+  <div class="device-shell" id="deviceShell">
+    <div class="side-pad">
+      <button class="hw-btn hw-shoulder" data-btn="L1">L1</button>
+      <div class="dpad">
+        <div></div>
+        <button class="hw-btn" data-btn="UP">▲</button>
+        <div></div>
+        <button class="hw-btn" data-btn="LEFT">◀</button>
+        <div class="dpad-center"></div>
+        <button class="hw-btn" data-btn="RIGHT">▶</button>
+        <div></div>
+        <button class="hw-btn" data-btn="DOWN">▼</button>
+        <div></div>
+      </div>
+      <div style="display:flex;flex-direction:column;gap:6px;">
+        <button class="hw-btn hw-pill" data-btn="SELECT" style="border-color:#00ff66;color:#fff;">SELECT</button>
+        <button class="hw-btn hw-pill" data-btn="HOME">HOME</button>
+      </div>
+    </div>
+
+    <div class="screen-bezel">
+      <div class="screen-scaler">
+        <div id="screen"></div>
+      </div>
+    </div>
+
+    <div class="side-pad">
+      <button class="hw-btn hw-shoulder" data-btn="R1">R1</button>
+      <div class="abxy">
+        <div></div>
+        <button class="hw-btn" data-btn="X" style="border-color:#38bdf8;color:#fff;">X</button>
+        <div></div>
+        <button class="hw-btn" data-btn="Y">Y</button>
+        <div></div>
+        <button class="hw-btn" data-btn="A" style="border-color:#00ff66;color:#fff;">A</button>
+        <div></div>
+        <button class="hw-btn" data-btn="B">B</button>
+        <div></div>
+      </div>
+      <button class="hw-btn hw-pill" data-btn="START">START</button>
+    </div>
+  </div>
+
+  <div class="brief-card">
+    <div class="brief-col">
+      <h3>AI Agents</h3>
+      <p>Column 1: + New Chat and Chat History. Column 2: Wi-Fi/offline starter prompts or saved transcript. Press Y to switch local models or X to type.</p>
+    </div>
+    <div class="brief-col">
+      <h3>Games & Apps</h3>
+      <p>Games uses full-screen start screen art with a flat scrim plus Start/Play screenshots. Apps uses a 2×2 Windows Phone Metro block grid.</p>
+    </div>
+    <div class="brief-col">
+      <h3>Universal Search (SELECT)</h3>
+      <p>Press SELECT (Tab) anywhere in PocketOS to open the live search overlay across AI chats, Games, Apps, and System settings.</p>
+    </div>
+  </div>
+</div>
+
+<script>
+const MODELS = [
+  { name: "qwen2.5-0.5b.rp2m", short: "Qwen2.5-0.5B", size: "312 MB", speed: "14.2 tok/s", engine: "NEON Q4", loc: "Internal" },
+  { name: "smollm2-135m.rp2m", short: "SmolLM2-135M", size: "84 MB", speed: "24.0 tok/s", engine: "NEON Q4", loc: "Internal" },
+  { name: "tinyllama-1.1b.gguf", short: "TinyLlama-1.1B", size: "638 MB", speed: "4.8 tok/s", engine: "llama.cpp", loc: "microSD" }
+];
+
+const STARTER_PROMPTS = [
+  {
+    title: "Today's Top News Brief",
+    tag: "WI-FI",
+    q: "Summarize today's top 3 tech and world headlines.",
+    a: "1. Linux 6.14 adds faster ARMv7 power scaling for portable devices.\n2. Compact 0.5B quantized models now run above 15 tok/s on quad Cortex-A7.\n3. Open-source handheld firmware projects unify save-state sync over Wi-Fi."
+  },
+  {
+    title: "Local Weather & Forecast",
+    tag: "WI-FI",
+    q: "What is the weather forecast for today and tonight?",
+    a: "San Francisco: 61°F, partly cloudy with light coastal breeze.\nRain chance: 10% until 8 PM.\nTonight: 51°F clear. Bring a light jacket."
+  },
+  {
+    title: "Quick Pocket Translator",
+    tag: "OFFLINE",
+    q: "Translate useful travel phrases into Japanese.",
+    a: "Excuse me: Sumimasen (すみません)\nWhere is the station?: Eki wa doko desu ka?\nCheck, please: Okaikei onegaishimasu."
+  },
+  {
+    title: "3-Bullet Topic Explainer",
+    tag: "WI-FI",
+    q: "Explain how Wi-Fi 6 differs from Wi-Fi 5 in 3 bullets.",
+    a: "1. OFDMA lets one channel serve multiple devices at once, cutting latency.\n2. Target Wake Time puts battery devices to sleep between packets.\n3. Better congestion handling in apartments and public networks."
+  },
+  {
+    title: "Quick Dinner Idea (15 min)",
+    tag: "OFFLINE",
+    q: "Suggest a fast 15-minute high-protein weeknight dinner.",
+    a: "Garlic soy ginger tofu or chicken rice bowl:\n1. Sear protein 6 min with garlic and ginger.\n2. Toss in soy sauce, splash of vinegar, and scallions.\n3. Serve over warm rice with steamed broccoli."
+  }
+];
+
+const CHAT_HISTORY = [
+  {
+    title: "Today's Tech News",
+    time: "14:52",
+    q: "Summarize today's top 3 tech and world headlines.",
+    a: "1. Linux 6.14 adds faster ARMv7 power scaling for portable devices.\n2. Compact 0.5B quantized models now run above 15 tok/s on quad Cortex-A7.\n3. Open-source handheld firmware projects unify save-state sync over Wi-Fi."
+  },
+  {
+    title: "Weather Forecast",
+    time: "11:10",
+    q: "What is the weather forecast for today and tonight?",
+    a: "San Francisco: 61°F, partly cloudy with light coastal breeze.\nRain chance: 10% until 8 PM.\nTonight: 51°F clear. Bring a light jacket."
+  },
+  {
+    title: "RP2 Linux Boot Notes",
+    time: "Yesterday",
+    q: "How does PocketOS boot directly without Android?",
+    a: "The para partition sets boot-recovery so the bootloader jumps directly to Linux 3.18.19 + initramfs, mounting eMMC and launching pocket_ui on /dev/fb0."
+  },
+  {
+    title: "Japan Travel Phrases",
+    time: "Dec 21",
+    q: "Translate useful travel phrases into Japanese.",
+    a: "Excuse me: Sumimasen (すみません)\nWhere is the station?: Eki wa doko desu ka?\nCheck, please: Okaikei onegaishimasu."
+  }
+];
+
+const MODULES = [
+  { id: "ai", label: "AI Agents", full: "AI Agents" },
+  {
+    id: "games",
+    label: "Games",
+    full: "Native Games",
+    items: [
+      { title: "Tetris", sub: "NES Puzzle · 60 FPS", desc: "Tengen's classic NES Tetris with 1-player, 2-player, and co-op modes. A/B: Rotate, R2/L2: Speed, HOME: Save/Load Menu.", badge: "NES", k1: "CORE", v1: "fceumm", k2: "MODE", v2: "60 FPS", k3: "ROM", v3: "Tetris.nes", bg: "../build/tetris_1.raw.png", shots: [{ img: "../build/tetris_1.raw.png", lbl: "START" }, { img: "../build/tetris_2.raw.png", lbl: "PLAY" }] },
+      { title: "Contra", sub: "NES Action · 60 FPS", desc: "Konami's 1988 run-and-gun classic on NES. B: Shoot, Y: Turbo, A: Jump, R2/L2: Speed Up/Down, HOME: Menu.", badge: "NES", k1: "CORE", v1: "fceumm", k2: "MODE", v2: "60 FPS", k3: "ROM", v3: "Contra.nes", bg: "../build/contra_title.raw.png", shots: [{ img: "../build/contra_title.raw.png", lbl: "START" }, { img: "../build/contra_stage1.raw.png", lbl: "STAGE 1" }] },
+      { title: "Legend of Kage", sub: "NES Ninja · 60 FPS", desc: "Taito's 1986 ninja action classic on NES. B: Sword, A: Shuriken, Up: Leap, R2/L2: Speed, HOME: Save/Load Menu.", badge: "NES", k1: "CORE", v1: "fceumm", k2: "MODE", v2: "60 FPS", k3: "ROM", v3: "LegendOfKage.nes", bg: "../build/kage_1.raw.png", shots: [{ img: "../build/kage_1.raw.png", lbl: "START" }, { img: "../build/kage_2.raw.png", lbl: "FOREST" }] },
+      { title: "Circus Charlie", sub: "NES Arcade · 60 FPS", desc: "Konami's 1986 circus arcade classic on NES. Jump flaming rings, walk tightropes, and bounce on balls. HOME: Menu.", badge: "NES", k1: "CORE", v1: "fceumm", k2: "MODE", v2: "60 FPS", k3: "ROM", v3: "CircusCharlie.nes", bg: "../build/circus_1.raw.png", shots: [{ img: "../build/circus_1.raw.png", lbl: "START" }, { img: "../build/circus_2.raw.png", lbl: "STAGE 1" }] },
+      { title: "Pokemon Emerald", sub: "GBA RPG · Auto Save", desc: "Hoenn Pokemon RPG on Game Boy Advance with auto battery saves. R2/L2: Speed Up/Down (1x-8x), HOME: Save/Load Menu.", badge: "GBA", k1: "CORE", v1: "gpsp", k2: "SPEED", v2: "1x-8x FF", k3: "ROM", v3: "PokemonEmerald.gba", bg: "../build/emerald_1.raw.png", shots: [{ img: "../build/emerald_1.raw.png", lbl: "START" }, { img: "../build/emerald_2.raw.png", lbl: "HOENN" }] }
+    ]
+  },
+  {
+    id: "apps",
+    label: "Apps",
+    full: "Apps & Tools",
+    items: [
+      { title: "Google", sub: "Search · News", desc: "Native built Google search and instant web reader with D-pad link navigation and news bookmarks.", badge: "LIVE", tileBg: "#ffffff", tileFg: "#202124", iconSvg: `<svg width="26" height="26" viewBox="0 0 24 24"><path fill="#4285F4" d="M23.49 12.27c0-.79-.07-1.54-.2-2.27H12v4.3h6.45a5.52 5.52 0 0 1-2.39 3.62v3h3.87c2.26-2.08 3.56-5.15 3.56-8.65z"/><path fill="#34A853" d="M12 24c3.24 0 5.95-1.07 7.93-2.91l-3.87-3c-1.07.72-2.45 1.15-4.06 1.15-3.12 0-5.77-2.11-6.72-4.95H1.28v3.1A12 12 0 0 0 12 24z"/><path fill="#FBBC05" d="M5.28 14.29A7.2 7.2 0 0 1 4.9 12c0-.79.14-1.56.38-2.29v-3.1H1.28A12 12 0 0 0 0 12c0 1.94.46 3.77 1.28 5.39l4-3.1z"/><path fill="#EA4335" d="M12 4.76c1.76 0 3.34.61 4.58 1.8l3.44-3.44C17.95 1.19 15.24 0 12 0A12 12 0 0 0 1.28 6.61l4 3.1c.95-2.84 3.6-4.95 6.72-4.95z"/></svg>` },
+      { title: "YouTube", sub: "Search · 480p", desc: "Search live topics and stream video directly to the 640×480 framebuffer.", badge: "LIVE", tileBg: "#d13438", iconSvg: `<svg width="26" height="26" viewBox="0 0 24 24" fill="currentColor"><path d="M8 6.8v10.4c0 .7.8 1.2 1.4.8l8.6-5.2c.6-.4.6-1.2 0-1.6L9.4 6c-.6-.4-1.4.1-1.4.8z"/></svg>` },
+      { title: "Files", sub: "eMMC · microSD", desc: "Browse local ROMs, models, and config files on internal eMMC and FAT32 microSD.", badge: "LIVE", tileBg: "#d97706", iconSvg: `<svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>` },
+      { title: "Game of Life", sub: "44×28 · Sim", desc: "Conway's Game of Life rendered directly to /dev/fb0 with Gosper Glider Gun preset.", badge: "LIVE", tileBg: "#744da9", iconSvg: `<svg width="24" height="24" viewBox="0 0 24 24" fill="currentColor"><rect x="4" y="4" width="4" height="4" rx="1"/><rect x="10" y="10" width="4" height="4" rx="1"/><rect x="16" y="10" width="4" height="4" rx="1"/><rect x="4" y="16" width="4" height="4" rx="1"/><rect x="10" y="16" width="4" height="4" rx="1"/></svg>` },
+      { title: "ChatGPT", sub: "Cloud AI", desc: "Native ChatGPT client over Wi-Fi for fast cloud reasoning, voice/OSK prompts, and synced threads.", badge: "SOON", soon: true, tileBg: "#10a37f", iconSvg: `<svg width="26" height="26" viewBox="0 0 24 24" fill="currentColor"><path d="M22.282 9.821a5.985 5.985 0 0 0-.516-4.91 6.046 6.046 0 0 0-6.51-2.9A6.065 6.065 0 0 0 4.981 4.18a5.985 5.985 0 0 0-3.998 2.9 6.046 6.046 0 0 0 .743 7.097 5.98 5.98 0 0 0 .51 4.911 6.051 6.051 0 0 0 6.515 2.9A5.985 5.985 0 0 0 13.26 24a6.056 6.056 0 0 0 5.772-4.206 5.99 5.99 0 0 0 3.997-2.9 6.056 6.056 0 0 0-.747-7.073zM13.26 22.43a4.476 4.476 0 0 1-2.876-1.04l.141-.081 4.779-2.758a.795.795 0 0 0 .392-.681v-6.737l2.02 1.168a.071.071 0 0 1 .038.052v5.583a4.504 4.504 0 0 1-4.494 4.494zM3.6 18.304a4.47 4.47 0 0 1-.535-3.014l.142.085 4.783 2.759a.771.771 0 0 0 .78 0l5.843-3.369v2.332a.08.08 0 0 1-.033.062L9.74 19.95a4.5 4.5 0 0 1-6.14-1.646zM2.34 7.896a4.485 4.485 0 0 1 2.366-1.973V11.6a.766.766 0 0 0 .388.676l5.815 3.355-2.02 1.168a.076.076 0 0 1-.071 0l-4.83-2.786A4.504 4.504 0 0 1 2.34 7.872zm16.597 3.855l-5.833-3.387L15.119 7.2a.076.076 0 0 1 .071 0l4.83 2.791a4.494 4.494 0 0 1-.676 8.105v-5.678a.79.79 0 0 0-.407-.667zm2.01-3.023l-.141-.085-4.774-2.782a.776.776 0 0 0-.785 0L9.409 9.23V6.897a.066.066 0 0 1 .028-.061l4.83-2.787a4.5 4.5 0 0 1 6.68 4.66zm-12.64 4.135l-2.02-1.164a.08.08 0 0 1-.038-.057V6.075a4.5 4.5 0 0 1 7.375-3.453l-.142.08L8.704 5.46a.795.795 0 0 0-.393.681zm1.097-2.365l2.602-1.5 2.607 1.5v2.999l-2.597 1.5-2.607-1.5z"/></svg>` },
+      { title: "Media Player", sub: "Video & Audio", desc: "Native offline video and audio player for local movies, music, and podcasts on microSD.", badge: "SOON", soon: true, tileBg: "#0d9488", iconSvg: `<svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="4" width="20" height="16" rx="2"/><polygon points="10 9 15 12 10 15 10 9" fill="currentColor"/></svg>` },
+      { title: "Email", sub: "Inbox · Mail", desc: "Lightweight distraction-free IMAP/SMTP email reader built for D-pad triage.", badge: "SOON", soon: true, tileBg: "#0284c7", iconSvg: `<svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="m3 7 9 6 9-6"/></svg>` },
+      { title: "Bible", sub: "Offline Reader", desc: "Clean offline scripture reader with chapter jump, search, and daily reading bookmarks.", badge: "SOON", soon: true, tileBg: "#7c2d12", iconSvg: `<svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/><path d="M12 6v6M9.5 8.5h5"/></svg>` },
+      { title: "Weather", sub: "61°F · Clear", desc: "Live Wi-Fi weather dashboard with hourly temperature, rain chance, and 5-day outlook.", badge: "SOON", soon: true, tileBg: "#0369a1", iconSvg: `<svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/></svg>` },
+      { title: "World Clock", sub: "SF · UTC · TYO", desc: "Multi-timezone desk clock with large crisp monospace digits and stopwatch mode.", badge: "SOON", soon: true, tileBg: "#334155", iconSvg: `<svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>` },
+      { title: "Metronome", sub: "120 BPM · 4/4", desc: "Precision visual and ALSA audio click metronome with D-pad tempo control.", badge: "SOON", soon: true, tileBg: "#be123c", iconSvg: `<svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 20h14L15 4H9L5 20z"/><path d="M12 16 17 7"/></svg>` },
+      { title: "Photos", sub: "Digital Frame · Wallpaper", desc: "Slideshow digital photo frame and wallpaper viewer for images stored on microSD.", badge: "SOON", soon: true, wide: true, tileBg: "#059669", iconSvg: `<svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="8.5" cy="9.5" r="1.5"/><path d="m21 15-5-5L5 20"/></svg>` },
+      { title: "Art Wall", sub: "Digital Art Display", desc: "Ambient generative and curated pixel-art gallery display for desk stand mode.", badge: "SOON", soon: true, wide: true, tileBg: "#4338ca", iconSvg: `<svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="2"/><rect x="7" y="7" width="10" height="10"/><path d="M7 14l3-3 3 3 4-4"/></svg>` }
+    ]
+  },
+  {
+    id: "sys",
+    label: "System",
+    full: "System",
+    items: [
+      { title: "Wi-Fi Network", sub: "ONLINE · Home-5G", desc: "Scan networks, enter credentials with the gamepad OSK, and inspect IP status.", badge: "ON", k1: "SSID", v1: "Home-5G", k2: "IP", v2: "192.168.1.42", k3: "SIGNAL", v3: "-52 dBm" },
+      { title: "Bluetooth", sub: "Ready · 0 Paired", desc: "Scan and connect wireless audio devices over BlueZ.", badge: "IDLE", k1: "STATE", v1: "Powered", k2: "AUDIO", v2: "Speaker", k3: "PAIRED", v3: "0" },
+      { title: "Display & Theme", sub: "640×480 · Dark / Light", desc: "Switch dark and light palettes or adjust LCD backlight level.", badge: "LCD", k1: "PANEL", v1: "640×480", k2: "THEME", v2: "Dark", k3: "FPS", v3: "60 Hz" },
+      { title: "Input Tester", sub: "/dev/retroid_input", desc: "Inspect every GPIO button, analog stick, volume key, and power event in real time.", badge: "HW", k1: "DEV", v1: "c 241 0", k2: "POLL", v2: "120 Hz", k3: "STATUS", v3: "OK" },
+      { title: "Power & Reboot", sub: "Battery 84% · 3.98V", desc: "Sync storage cleanly and power off or reboot PocketOS.", badge: "84%", k1: "BATT", v1: "84%", k2: "VOLT", v2: "3.98 V", k3: "KERNEL", v3: "3.18.19" }
+    ]
+  }
+];
+
+const FOLLOWUPS = ["More detail", "Shorter", "Next step", "Type (X)"];
+const OSK_KEYS = "1234567890QWERTYUIOPASDFGHJKL-ZXCVBNM,.?".split("");
+
+const BOOT_PHRASES = ["DAYDREAM", "PURE SIGNAL", "SMALL MACHINE", "OPEN POCKET", "PLAY · THINK"];
+
+const state = {
+  light: false,
+  modIdx: 0,
+  itemIdx: 0,
+  aiMode: "list",
+  starterIdx: 0,
+  activeChatIdx: 0,
+  chipIdx: 0,
+  subOpen: false,
+  modelIdx: 0,
+  modelPickerOpen: false,
+  modelCursor: 0,
+  oskOpen: false,
+  oskText: "WHAT IS ",
+  oskPos: 14,
+  searchOpen: false,
+  searchText: "",
+  searchOskPos: 10,
+  searchSel: 0,
+  gameShotFlip: false,
+  bootPlaying: false,
+  bootPhraseIdx: 0,
+  streaming: false
+};
+
+let bootTimer = null;
+
+function playBootChime() {
+  try {
+    const AudioCtx = window.AudioContext || window.webkitAudioContext;
+    if (!AudioCtx) return;
+    const ctx = new AudioCtx();
+    const now = ctx.currentTime;
+    const notes = [
+      { f: 659.25, t: 0.88, d: 0.18, g: 0.14 },
+      { f: 1318.51, t: 1.00, d: 0.65, g: 0.18 },
+      { f: 1975.53, t: 1.00, d: 0.55, g: 0.08 }
+    ];
+    notes.forEach(n => {
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = "triangle";
+      osc.frequency.setValueAtTime(n.f, now + n.t);
+      gain.gain.setValueAtTime(0.0001, now + n.t);
+      gain.gain.exponentialRampToValueAtTime(n.g, now + n.t + 0.015);
+      gain.gain.exponentialRampToValueAtTime(0.0001, now + n.t + n.d);
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start(now + n.t);
+      osc.stop(now + n.t + n.d + 0.02);
+    });
+  } catch (_) {}
+}
+
+function triggerBootIntro(withSound) {
+  if (bootTimer) clearTimeout(bootTimer);
+  state.bootPlaying = true;
+  render();
+  if (withSound) playBootChime();
+  bootTimer = setTimeout(() => {
+    state.bootPlaying = false;
+    bootTimer = null;
+    render();
+  }, 2500);
+}
+
+function renderBootOverlay() {
+  if (!state.bootPlaying) return "";
+  const cls = state.light ? "boot-overlay light" : "boot-overlay";
+  const sparkFill = state.light ? "url(#sparkGrad)" : "#fff8d6";
+  return `
+    <div class="${cls}" id="bootOverlay">
+      <div class="boot-emblem">
+        <div class="boot-emblem-inner">
+          <svg class="boot-spark-spin" viewBox="0 0 24 24">
+            <defs>
+              <linearGradient id="sparkGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+                <stop offset="0%" stop-color="#ff3b30"/>
+                <stop offset="28%" stop-color="#ff9500"/>
+                <stop offset="56%" stop-color="#00c7be"/>
+                <stop offset="80%" stop-color="#007aff"/>
+                <stop offset="100%" stop-color="#af52de"/>
+              </linearGradient>
+            </defs>
+            <path fill="${sparkFill}" d="M12 0 L14.6 9.4 L24 12 L14.6 14.6 L12 24 L9.4 14.6 L0 12 L9.4 9.4 Z"/>
+          </svg>
+        </div>
+      </div>
+    </div>
+  `;
+}
+
+function getSearchMatches() {
+  const q = state.searchText.trim().toLowerCase();
+  const pool = [];
+  CHAT_HISTORY.forEach((c, idx) => {
+    pool.push({ modIdx: 0, itemIdx: idx + 1, scope: "AI", title: c.title, sub: c.time, isChat: true, chatIdx: idx });
+  });
+  MODULES.forEach((m, mi) => {
+    if (m.id === "ai") return;
+    m.items.forEach((it, ii) => {
+      pool.push({ modIdx: mi, itemIdx: ii, scope: m.label.toUpperCase(), title: it.title, sub: it.sub });
+    });
+  });
+  const currentMod = state.modIdx;
+  const filtered = q
+    ? pool.filter(r => r.title.toLowerCase().includes(q) || r.sub.toLowerCase().includes(q) || r.scope.toLowerCase().includes(q))
+    : pool.filter(r => r.modIdx === currentMod).concat(pool.filter(r => r.modIdx !== currentMod));
+  return filtered.slice(0, 3);
+}
+
+function openSearchMatch(match) {
+  if (!match) {
+    state.searchOpen = false;
+    render();
+    return;
+  }
+  state.searchOpen = false;
+  state.modIdx = match.modIdx;
+  state.itemIdx = match.itemIdx;
+  state.subOpen = false;
+  if (match.isChat) {
+    state.activeChatIdx = match.chatIdx;
+    state.aiMode = "chat";
+  } else {
+    state.aiMode = "list";
+  }
+  render();
+}
+
+let streamTimer = null;
+
+function startNewChatFromPrompt(title, q, fullA) {
+  if (streamTimer) clearInterval(streamTimer);
+  CHAT_HISTORY.unshift({ title, time: "Now", q, a: "" });
+  state.activeChatIdx = 0;
+  state.itemIdx = 1;
+  state.aiMode = "chat";
+  state.streaming = true;
+  let i = 0;
+  render();
+  streamTimer = setInterval(() => {
+    i += 4;
+    if (i >= fullA.length) {
+      CHAT_HISTORY[0].a = fullA;
+      state.streaming = false;
+      clearInterval(streamTimer);
+      streamTimer = null;
+    } else {
+      CHAT_HISTORY[0].a = fullA.slice(0, i) + "▌";
+    }
+    render();
+  }, 22);
+}
+
+function appendFollowupToActiveChat(label) {
+  if (streamTimer) clearInterval(streamTimer);
+  const chat = CHAT_HISTORY[state.activeChatIdx];
+  const addition = `\n\n> ${label}\n[${MODELS[state.modelIdx].short}] Here is the concise ${label.toLowerCase()} tailored for your 640×480 screen with Wi-Fi context enabled.`;
+  const base = chat.a;
+  state.streaming = true;
+  let i = 0;
+  render();
+  streamTimer = setInterval(() => {
+    i += 4;
+    if (i >= addition.length) {
+      chat.a = base + addition;
+      state.streaming = false;
+      clearInterval(streamTimer);
+      streamTimer = null;
+    } else {
+      chat.a = base + addition.slice(0, i) + "▌";
+    }
+    render();
+  }, 22);
+}
+
+const screenEl = document.getElementById("screen");
+const modJumpEl = document.getElementById("modJump");
+
+function renderModJump() {
+  modJumpEl.innerHTML = MODULES.map((m, i) => `
+    <button class="tab-btn ${i === state.modIdx ? "active" : ""}" data-jump="${i}">
+      <span class="tab-num">${i + 1}</span>
+      <span>${m.label}</span>
+    </button>
+  `).join("");
+
+  modJumpEl.querySelectorAll("[data-jump]").forEach(btn => {
+    btn.addEventListener("click", () => {
+      state.modIdx = Number(btn.dataset.jump);
+      state.itemIdx = 0;
+      state.aiMode = "list";
+      state.subOpen = false;
+      state.modelPickerOpen = false;
+      state.oskOpen = false;
+      render();
+    });
+  });
+}
+
+function renderModelPicker() {
+  if (!state.modelPickerOpen) return "";
+  const mCls = state.light ? "modal-box light" : "modal-box";
+  return `
+    <div class="modal-backdrop">
+      <div class="${mCls}">
+        <div style="display:flex;justify-content:space-between;align-items:center;">
+          <div style="font-size:14px;font-weight:700;">SELECT LOCAL MODEL</div>
+          <div style="font-size:10px;opacity:0.65;">AI AGENTS · Y</div>
+        </div>
+        ${MODELS.map((m, idx) => `
+          <div class="model-opt ${idx === state.modelCursor ? "active" : ""}" data-model="${idx}">
+            <div>
+              <div style="font-size:12px;font-weight:700;">${idx === state.modelIdx ? "* " : "  "}${m.name}</div>
+              <div style="font-size:10px;opacity:0.78;margin-top:2px;">${m.engine} · ${m.size} · ${m.loc}</div>
+            </div>
+            <span style="font-size:11px;font-weight:700;">${m.speed}</span>
+          </div>
+        `).join("")}
+        <div style="display:flex;justify-content:space-between;font-size:10px;opacity:0.68;padding-top:4px;">
+          <span>↑/↓ CHOOSE   A ACTIVATE</span>
+          <span>B / Y CLOSE</span>
+        </div>
+      </div>
+    </div>
+  `;
+}
+
+function renderOsk() {
+  if (!state.oskOpen) return "";
+  const mCls = state.light ? "modal-box light" : "modal-box";
+  return `
+    <div class="modal-backdrop">
+      <div class="${mCls}" style="width:540px;">
+        <div style="display:flex;justify-content:space-between;align-items:center;">
+          <div style="font-size:13px;font-weight:700;">CUSTOM PROMPT (OSK)</div>
+          <div style="font-size:10px;opacity:0.65;">${MODELS[state.modelIdx].short} · WI-FI ON</div>
+        </div>
+        <div style="padding:10px 12px;background:rgba(255,255,255,0.06);font-size:13px;border:1px solid #173321;">${state.oskText}▌</div>
+        <div class="osk-grid">
+          ${OSK_KEYS.map((k, idx) => `<div class="osk-key ${idx === state.oskPos ? "active" : ""}" data-osk="${idx}">${k}</div>`).join("")}
+        </div>
+        <div style="display:flex;justify-content:space-between;font-size:10px;opacity:0.72;padding-top:4px;">
+          <span>D-PAD MOVE   A TYPE   Y SPACE   START SEND</span>
+          <span>B CANCEL</span>
+        </div>
+      </div>
+    </div>
+  `;
+}
+
+function renderSearchOverlay() {
+  if (!state.searchOpen) return "";
+  const mCls = state.light ? "modal-box light" : "modal-box";
+  const scope = MODULES[state.modIdx].label.toUpperCase();
+  const matches = getSearchMatches();
+  if (state.searchSel >= matches.length) state.searchSel = 0;
+
+  return `
+    <div class="modal-backdrop">
+      <div class="${mCls}" style="width:552px;gap:8px;">
+        <div style="display:flex;justify-content:space-between;align-items:center;">
+          <div style="font-size:13px;font-weight:700;">SEARCH · ${scope} + ALL</div>
+          <div style="font-size:10px;opacity:0.65;">SELECT: CLOSE</div>
+        </div>
+        <div style="padding:8px 10px;background:rgba(255,255,255,0.06);font-size:13px;border:1px solid #00ff66;display:flex;justify-content:space-between;">
+          <span>&gt; ${state.searchText}▌</span>
+          <span style="opacity:0.55;font-size:11px;">${matches.length} MATCH</span>
+        </div>
+        <div class="search-results">
+          ${matches.length ? matches.map((r, idx) => `
+            <div class="search-row ${idx === state.searchSel ? "active" : ""}" data-search-hit="${idx}">
+              <span>[${r.scope}] ${r.title}</span>
+              <span style="opacity:0.7;font-size:10px;">${r.sub}</span>
+            </div>
+          `).join("") : `<div style="font-size:11px;opacity:0.6;padding:6px 2px;">No matches for "${state.searchText}".</div>`}
+        </div>
+        <div class="osk-grid">
+          ${OSK_KEYS.map((k, idx) => `<div class="osk-key ${idx === state.searchOskPos ? "active" : ""}" data-sosk="${idx}">${k}</div>`).join("")}
+        </div>
+        <div style="display:flex;justify-content:space-between;font-size:10px;opacity:0.72;padding-top:2px;">
+          <span>D-PAD KEY   A TYPE   Y DEL   L1/R1 HIT   START OPEN</span>
+          <span>B / SEL CLOSE</span>
+        </div>
+      </div>
+    </div>
+  `;
+}
+
+function renderAiRightColumn() {
+  const m = MODELS[state.modelIdx];
+  if (state.itemIdx === 0) {
+    return `
+      <div style="display:flex;flex-direction:column;height:100%;justify-content:space-between;">
+        <div>
+          <div class="ai-pane-head">
+            <span>NEW CHAT · USEFUL STARTERS</span>
+            <span data-open-model="1" style="cursor:pointer;">${m.short} [Y]</span>
+          </div>
+          <div class="starter-list">
+            ${STARTER_PROMPTS.map((p, idx) => `
+              <div class="starter-row ${state.aiMode === "new" && idx === state.starterIdx ? "active" : ""}" data-starter="${idx}">
+                <span>${p.title}</span>
+                <span class="net-tag">${p.tag}</span>
+              </div>
+            `).join("")}
+          </div>
+        </div>
+        <div style="display:flex;justify-content:space-between;align-items:center;font-size:10px;opacity:0.65;padding-top:8px;">
+          <span>${state.aiMode === "new" ? "↑/↓ PICK PROMPT   A RUN" : "A: ENTER NEW CHAT   X: TYPE"}</span>
+          <span>WI-FI ONLINE</span>
+        </div>
+      </div>
+    `;
+  }
+
+  const chat = CHAT_HISTORY[state.itemIdx - 1] || CHAT_HISTORY[0];
+  return `
+    <div style="display:flex;flex-direction:column;height:100%;justify-content:space-between;">
+      <div>
+        <div class="ai-pane-head">
+          <span>${chat.time.toUpperCase()} · SAVED CHAT</span>
+          <span data-open-model="1" style="cursor:pointer;">${m.short} [Y]</span>
+        </div>
+        <div class="ai-q">${chat.q}</div>
+        <div class="ai-a">${chat.a}</div>
+      </div>
+      <div style="display:flex;justify-content:space-between;align-items:center;padding-top:10px;border-top:1px dashed #173321;font-size:11px;">
+        <span style="opacity:0.65;">Continue this session</span>
+        <span style="font-weight:700;">[A] OPEN</span>
+      </div>
+    </div>
+  `;
+}
+
+function renderAiFullscreenChat() {
+  const m = MODELS[state.modelIdx];
+  const chat = CHAT_HISTORY[state.activeChatIdx] || CHAT_HISTORY[0];
+  return `
+    <div class="sub-overlay">
+      <div>
+        <div class="ai-pane-head">
+          <span>${chat.title.toUpperCase()} · ${state.streaming ? "STREAMING..." : "READY"}</span>
+          <span data-open-model="1" style="cursor:pointer;">${m.name} · ${m.speed} [Y]</span>
+        </div>
+        <div class="ai-q" style="font-size:14px;margin-top:12px;">${chat.q}</div>
+        <div class="ai-a" style="font-size:12px;margin-top:10px;">${chat.a}</div>
+      </div>
+      <div class="ai-followups">
+        ${FOLLOWUPS.map((f, idx) => `<div class="ai-chip ${idx === state.chipIdx ? "active" : ""}" data-chip="${idx}">${f}</div>`).join("")}
+      </div>
+    </div>
+  `;
+}
+
+function renderGameBg(mod) {
+  if (mod.id !== "games") return "";
+  return `
+    <div class="game-bg-stack">
+      ${mod.items.map((g, idx) => `
+        <div class="game-bg-slide ${idx === state.itemIdx ? "active" : ""}" data-bg-slide="${idx}" style="background-image:url('${state.gameShotFlip ? g.shots[1].img : g.bg}');"></div>
+      `).join("")}
+    </div>
+    <div class="game-scrim"></div>
+  `;
+}
+
+function cyclicRel(idx, center, len) {
+  let r = (idx - center + len) % len;
+  if (r > Math.floor(len / 2)) r -= len;
+  return r;
+}
+
+function cardStyleForRel(rel) {
+  const tx = rel * 296;
+  const sc = rel === 0 ? 1 : Math.abs(rel) === 1 ? 0.84 : 0.72;
+  const op = rel === 0 ? 1 : Math.abs(rel) === 1 ? 0.44 : 0;
+  const zi = rel === 0 ? 5 : Math.abs(rel) === 1 ? 3 : 1;
+  return { transform: `translateX(${tx}px) scale(${sc})`, opacity: op, zIndex: zi };
+}
+
+function renderGamesCarousel(mod) {
+  const item = mod.items[state.itemIdx] || mod.items[0];
+  const len = mod.items.length;
+  return `
+    <div class="carousel-stage">
+      <div class="carousel-viewport" id="carouselViewport">
+        ${mod.items.map((g, idx) => {
+          const rel = cyclicRel(idx, state.itemIdx, len);
+          const st = cardStyleForRel(rel);
+          const mainImg = state.gameShotFlip ? g.shots[1].img : g.shots[0].img;
+          const pipImg = state.gameShotFlip ? g.shots[0].img : g.shots[1].img;
+          return `
+            <div class="carousel-card ${rel === 0 ? "active" : ""}" data-carousel="${idx}" data-rel="${rel}" style="background-image:url('${mainImg}');transform:${st.transform};opacity:${st.opacity};z-index:${st.zIndex};">
+              <span class="carousel-tag">0${idx + 1} · ${g.badge}</span>
+              <div class="carousel-pip" style="background-image:url('${pipImg}');"></div>
+            </div>
+          `;
+        }).join("")}
+      </div>
+      <div class="carousel-dots" id="carouselDots">
+        ${mod.items.map((_, idx) => `<div class="carousel-dot ${idx === state.itemIdx ? "active" : ""}"></div>`).join("")}
+      </div>
+      <div class="carousel-meta" id="carouselMeta">
+        <div style="min-width:0;">
+          <div style="display:flex;align-items:baseline;gap:10px;">
+            <span style="font-size:18px;font-weight:700;">${item.title}</span>
+            <span style="font-size:11px;opacity:0.7;">${item.sub} · ${item.v1}</span>
+          </div>
+          <div style="font-size:11px;opacity:0.82;margin-top:4px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${item.desc}</div>
+        </div>
+        <span style="background:${state.light ? "#008a38" : "#00ff66"};color:${state.light ? "#fff" : "#0a0c0b"};padding:8px 14px;font-size:12px;font-weight:700;flex-shrink:0;">[A] PLAY</span>
+      </div>
+    </div>
+  `;
+}
+
+function updateGamesCarouselSmooth() {
+  const mod = MODULES[state.modIdx];
+  const item = mod.items[state.itemIdx] || mod.items[0];
+  const len = mod.items.length;
+  const vp = document.getElementById("carouselViewport");
+  if (!vp) {
+    render();
+    return;
+  }
+  screenEl.querySelectorAll("[data-bg-slide]").forEach(el => {
+    const idx = Number(el.dataset.bgSlide);
+    el.classList.toggle("active", idx === state.itemIdx);
+    const g = mod.items[idx];
+    el.style.backgroundImage = `url('${state.gameShotFlip ? g.shots[1].img : g.bg}')`;
+  });
+  screenEl.querySelectorAll("[data-carousel]").forEach(el => {
+    const idx = Number(el.dataset.carousel);
+    const prevRel = Number(el.dataset.rel);
+    const rel = cyclicRel(idx, state.itemIdx, len);
+    const st = cardStyleForRel(rel);
+    const g = mod.items[idx];
+    const wrapped = Math.abs(rel - prevRel) > 2;
+    if (wrapped) el.classList.add("no-anim");
+    el.dataset.rel = String(rel);
+    el.classList.toggle("active", rel === 0);
+    el.style.transform = st.transform;
+    el.style.opacity = String(st.opacity);
+    el.style.zIndex = String(st.zIndex);
+    el.style.backgroundImage = `url('${state.gameShotFlip ? g.shots[1].img : g.shots[0].img}')`;
+    const pip = el.querySelector(".carousel-pip");
+    if (pip) pip.style.backgroundImage = `url('${state.gameShotFlip ? g.shots[0].img : g.shots[1].img}')`;
+    if (wrapped) {
+      void el.offsetWidth;
+      el.classList.remove("no-anim");
+    }
+  });
+  const dots = document.getElementById("carouselDots");
+  if (dots) {
+    Array.from(dots.children).forEach((d, idx) => d.classList.toggle("active", idx === state.itemIdx));
+  }
+  const meta = document.getElementById("carouselMeta");
+  if (meta) {
+    meta.innerHTML = `
+      <div style="min-width:0;">
+        <div style="display:flex;align-items:baseline;gap:10px;">
+          <span style="font-size:18px;font-weight:700;">${item.title}</span>
+          <span style="font-size:11px;opacity:0.7;">${item.sub} · ${item.v1}</span>
+        </div>
+        <div style="font-size:11px;opacity:0.82;margin-top:4px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${item.desc}</div>
+      </div>
+      <span style="background:${state.light ? "#008a38" : "#00ff66"};color:${state.light ? "#fff" : "#0a0c0b"};padding:8px 14px;font-size:12px;font-weight:700;flex-shrink:0;">[A] PLAY</span>
+    `;
+  }
+}
+
+function renderAppsGrid(mod, item) {
+  return `
+    <div class="app-stage">
+      <div class="metro-grid">
+        ${mod.items.map((it, idx) => `
+          <div class="metro-tile ${it.wide ? "wide" : ""} ${it.soon ? "soon" : ""} ${idx === state.itemIdx ? "active" : ""}" style="background:${it.tileBg};color:${it.tileFg || "#ffffff"};" data-item="${idx}">
+            <div class="metro-top">
+              ${it.iconSvg}
+              <span class="metro-live">${it.badge}</span>
+            </div>
+            <div class="metro-bottom">
+              <div class="metro-title">${it.title}</div>
+              <div class="metro-sub">${it.sub}</div>
+            </div>
+          </div>
+        `).join("")}
+      </div>
+      <div class="app-info-bar">
+        <div style="min-width:0;">
+          <div style="font-size:11px;opacity:0.88;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;"><strong>${item.title}:</strong> ${item.desc}</div>
+        </div>
+        <span style="font-size:11px;font-weight:700;flex-shrink:0;">[A] OPEN</span>
+      </div>
+    </div>
+  `;
+}
+
+function renderSubApp(mod, item) {
+  if (mod.id === "games" && item.bg) {
+    return `
+      <div class="sub-overlay" style="justify-content:flex-end;">
+        <div style="display:flex;justify-content:space-between;align-items:flex-end;gap:14px;">
+          <div>
+            <div style="font-size:11px;opacity:0.8;margin-bottom:4px;">PLAYING · ${item.v1.toUpperCase()} · ${item.v2}</div>
+            <div style="font-size:22px;font-weight:700;">${item.title}</div>
+          </div>
+          <div style="font-size:11px;opacity:0.85;">Press B or HOME to exit</div>
+        </div>
+      </div>
+    `;
+  }
+  return `
+    <div class="sub-overlay">
+      <div>
+        <div style="font-size:11px;opacity:0.55;margin-bottom:8px;">${mod.full.toUpperCase()} · ${item.badge}</div>
+        <div style="font-size:22px;font-weight:700;margin-bottom:10px;">${item.title}</div>
+        <div style="font-size:13px;line-height:1.55;opacity:0.82;">${item.desc}</div>
+      </div>
+      <div style="font-size:11px;opacity:0.65;">Running ${item.title} fullscreen. Press B or HOME to return to ${mod.label}.</div>
+    </div>
+  `;
+}
+
+function renderScreen() {
+  const cls = state.light ? "os light" : "os";
+  const mod = MODULES[state.modIdx];
+  const isAi = mod.id === "ai";
+  const isGames = mod.id === "games";
+  const isApps = mod.id === "apps";
+  const item = !isAi ? (mod.items[state.itemIdx] || mod.items[0]) : null;
+  const inFullChat = isAi && state.aiMode === "chat";
+  const m = MODELS[state.modelIdx];
+
+  return `
+    <div class="${cls}">
+      ${renderGameBg(mod)}
+      <div class="os-top">
+        <div class="os-mods">
+          ${MODULES.map((md, idx) => `<div class="os-mod ${idx === state.modIdx ? "active" : ""}" data-mod="${idx}">${md.label.toUpperCase()}</div>`).join("")}
+        </div>
+        <span style="opacity:0.75;">WI-FI · ${m.short} · 84%</span>
+      </div>
+      ${inFullChat ? renderAiFullscreenChat() : state.subOpen && !isAi ? renderSubApp(mod, item) : isApps ? renderAppsGrid(mod, item) : isGames ? renderGamesCarousel(mod) : `
+        <div class="os-body">
+          <div class="os-left">
+            ${isAi ? `
+              <div class="os-item ${state.itemIdx === 0 && state.aiMode === "list" ? "active" : ""}" data-ai-row="0" style="font-weight:700;">
+                <span>[ + NEW CHAT ]</span>
+                <span>A</span>
+              </div>
+              <div class="os-section-lbl">Chat History</div>
+              ${CHAT_HISTORY.slice(0, 6).map((c, idx) => `
+                <div class="os-item ${state.itemIdx === idx + 1 && state.aiMode === "list" ? "active" : ""}" data-ai-row="${idx + 1}">
+                  <span>${c.title}</span>
+                  <span style="opacity:0.65;font-size:10px;">${c.time}</span>
+                </div>
+              `).join("")}
+            ` : mod.items.map((it, idx) => `
+              <div class="os-item ${idx === state.itemIdx ? "active" : ""}" data-item="${idx}">
+                <span>0${idx + 1} ${it.title}</span>
+                <span style="opacity:0.7;font-size:11px;">${it.badge}</span>
+              </div>
+            `).join("")}
+          </div>
+          <div class="os-right">
+            ${isAi ? renderAiRightColumn() : `
+              <div>
+                <div style="font-size:11px;opacity:0.55;margin-bottom:6px;">/${mod.id}/${item.title.toLowerCase().replace(/\s+/g, "-")}</div>
+                <div style="font-size:20px;font-weight:700;margin-bottom:10px;">${item.title}</div>
+                <div style="font-size:12px;line-height:1.55;opacity:0.8;margin-bottom:18px;">${item.desc}</div>
+                <div class="os-kv"><span style="opacity:0.55;">${item.k1}</span><span>${item.v1}</span></div>
+                <div class="os-kv"><span style="opacity:0.55;">${item.k2}</span><span>${item.v2}</span></div>
+                <div class="os-kv"><span style="opacity:0.55;">${item.k3}</span><span>${item.v3}</span></div>
+              </div>
+              <div style="display:flex;justify-content:space-between;align-items:center;font-size:12px;padding-top:10px;">
+                <span style="opacity:0.6;">READY</span>
+                <span style="background:${state.light ? "#008a38" : "#00ff66"};color:${state.light ? "#fff" : "#0a0c0b"};padding:6px 12px;font-weight:700;">[A] EXEC</span>
+              </div>
+            `}
+          </div>
+        </div>
+      `}
+      <div class="os-foot">
+        <span>${isGames ? "←/→: game   L1/R1: mod   A: play   Y: flip shot" : `←/→: mod   ↑/↓: nav   A: ${inFullChat ? "send" : "open"}${isAi ? "   X: osk   Y: model" : ""}`}   SEL: search</span>
+        <span data-open-search="1" style="cursor:pointer;">${(inFullChat || state.aiMode === "new" || state.subOpen) ? "B: back" : "[SEL] SEARCH"}</span>
+      </div>
+    </div>
+  `;
+}
+
+function bindScreenClicks() {
+  screenEl.querySelectorAll("[data-mod]").forEach(el => {
+    el.addEventListener("click", () => {
+      state.modIdx = Number(el.dataset.mod);
+      state.itemIdx = 0;
+      state.aiMode = "list";
+      state.subOpen = false;
+      state.modelPickerOpen = false;
+      state.oskOpen = false;
+      render();
+    });
+  });
+  screenEl.querySelectorAll("[data-ai-row]").forEach(el => {
+    el.addEventListener("click", () => {
+      const idx = Number(el.dataset.aiRow);
+      state.itemIdx = idx;
+      if (idx === 0) state.aiMode = "new";
+      else {
+        state.activeChatIdx = idx - 1;
+        state.aiMode = "list";
+      }
+      render();
+    });
+  });
+  screenEl.querySelectorAll("[data-starter]").forEach(el => {
+    el.addEventListener("click", () => {
+      state.starterIdx = Number(el.dataset.starter);
+      const p = STARTER_PROMPTS[state.starterIdx];
+      startNewChatFromPrompt(p.title, p.q, p.a);
+    });
+  });
+  screenEl.querySelectorAll("[data-item]").forEach(el => {
+    el.addEventListener("click", () => {
+      state.itemIdx = Number(el.dataset.item);
+      render();
+    });
+  });
+  screenEl.querySelectorAll("[data-carousel]").forEach(el => {
+    el.addEventListener("click", () => {
+      const idx = Number(el.dataset.carousel);
+      if (idx === state.itemIdx) {
+        state.subOpen = true;
+        render();
+      } else {
+        state.itemIdx = idx;
+        updateGamesCarouselSmooth();
+      }
+    });
+  });
+  screenEl.querySelectorAll("[data-open-model='1']").forEach(el => {
+    el.addEventListener("click", () => {
+      state.modelPickerOpen = true;
+      state.modelCursor = state.modelIdx;
+      render();
+    });
+  });
+  screenEl.querySelectorAll("[data-model]").forEach(el => {
+    el.addEventListener("click", () => {
+      state.modelIdx = Number(el.dataset.model);
+      state.modelCursor = state.modelIdx;
+      state.modelPickerOpen = false;
+      render();
+    });
+  });
+  screenEl.querySelectorAll("[data-chip]").forEach(el => {
+    el.addEventListener("click", () => {
+      state.chipIdx = Number(el.dataset.chip);
+      if (state.chipIdx === 3) { state.oskOpen = true; render(); return; }
+      appendFollowupToActiveChat(FOLLOWUPS[state.chipIdx]);
+    });
+  });
+  screenEl.querySelectorAll("[data-osk]").forEach(el => {
+    el.addEventListener("click", () => {
+      state.oskPos = Number(el.dataset.osk);
+      state.oskText += OSK_KEYS[state.oskPos];
+      render();
+    });
+  });
+  screenEl.querySelectorAll("[data-sosk]").forEach(el => {
+    el.addEventListener("click", () => {
+      state.searchOskPos = Number(el.dataset.sosk);
+      state.searchText += OSK_KEYS[state.searchOskPos];
+      state.searchSel = 0;
+      render();
+    });
+  });
+  screenEl.querySelectorAll("[data-search-hit]").forEach(el => {
+    el.addEventListener("click", () => {
+      const hits = getSearchMatches();
+      openSearchMatch(hits[Number(el.dataset.searchHit)]);
+    });
+  });
+  screenEl.querySelectorAll("[data-open-search='1']").forEach(el => {
+    el.addEventListener("click", () => {
+      state.searchOpen = true;
+      state.searchText = "";
+      state.searchSel = 0;
+      render();
+    });
+  });
+}
+
+function render() {
+  renderModJump();
+  screenEl.innerHTML = renderScreen() + renderModelPicker() + renderOsk() + renderSearchOverlay() + renderBootOverlay();
+  bindScreenClicks();
+}
+
+function handleButton(btn) {
+  const modLen = MODULES.length;
+  const isAi = MODULES[state.modIdx].id === "ai";
+  const isApps = MODULES[state.modIdx].id === "apps";
+
+  if (state.searchOpen) {
+    const hits = getSearchMatches();
+    if (btn === "LEFT") state.searchOskPos = (state.searchOskPos - 1 + OSK_KEYS.length) % OSK_KEYS.length;
+    else if (btn === "RIGHT") state.searchOskPos = (state.searchOskPos + 1) % OSK_KEYS.length;
+    else if (btn === "UP") state.searchOskPos = (state.searchOskPos - 10 + OSK_KEYS.length) % OSK_KEYS.length;
+    else if (btn === "DOWN") state.searchOskPos = (state.searchOskPos + 10) % OSK_KEYS.length;
+    else if (btn === "A") { state.searchText += OSK_KEYS[state.searchOskPos]; state.searchSel = 0; }
+    else if (btn === "Y") { state.searchText = state.searchText.slice(0, -1); state.searchSel = 0; }
+    else if (btn === "L1" && hits.length) state.searchSel = (state.searchSel - 1 + hits.length) % hits.length;
+    else if (btn === "R1" && hits.length) state.searchSel = (state.searchSel + 1) % hits.length;
+    else if (btn === "START") { openSearchMatch(hits[state.searchSel]); return; }
+    else if (btn === "B" || btn === "SELECT" || btn === "HOME") state.searchOpen = false;
+    render();
+    return;
+  }
+
+  if (state.modelPickerOpen) {
+    if (btn === "UP") state.modelCursor = (state.modelCursor - 1 + MODELS.length) % MODELS.length;
+    else if (btn === "DOWN") state.modelCursor = (state.modelCursor + 1) % MODELS.length;
+    else if (btn === "A") {
+      state.modelIdx = state.modelCursor;
+      state.modelPickerOpen = false;
+    } else if (btn === "B" || btn === "Y" || btn === "HOME") {
+      state.modelPickerOpen = false;
+    }
+    render();
+    return;
+  }
+
+  if (state.oskOpen) {
+    if (btn === "LEFT") state.oskPos = (state.oskPos - 1 + OSK_KEYS.length) % OSK_KEYS.length;
+    else if (btn === "RIGHT") state.oskPos = (state.oskPos + 1) % OSK_KEYS.length;
+    else if (btn === "UP") state.oskPos = (state.oskPos - 10 + OSK_KEYS.length) % OSK_KEYS.length;
+    else if (btn === "DOWN") state.oskPos = (state.oskPos + 10) % OSK_KEYS.length;
+    else if (btn === "A") state.oskText += OSK_KEYS[state.oskPos];
+    else if (btn === "Y") state.oskText += " ";
+    else if (btn === "START") {
+      const q = state.oskText.trim() || "What is today's top tech news?";
+      state.oskOpen = false;
+      startNewChatFromPrompt(q.slice(0, 18), q, `Reply from ${MODELS[state.modelIdx].short} (Wi-Fi ready):\nYour custom prompt ran locally on PocketOS with live context support.`);
+      return;
+    } else if (btn === "B" || btn === "HOME") {
+      state.oskOpen = false;
+    }
+    render();
+    return;
+  }
+
+  if (btn === "SELECT") {
+    state.searchOpen = true;
+    state.searchText = "";
+    state.searchSel = 0;
+    render();
+    return;
+  }
+
+  if (btn === "Y" && isAi) {
+    state.modelPickerOpen = true;
+    state.modelCursor = state.modelIdx;
+    render();
+    return;
+  }
+
+  if (btn === "X" && isAi) {
+    state.oskOpen = true;
+    render();
+    return;
+  }
+
+  if (isAi && state.aiMode === "chat") {
+    if (btn === "B" || btn === "HOME") {
+      state.aiMode = "list";
+    } else if (btn === "LEFT") {
+      state.chipIdx = (state.chipIdx + FOLLOWUPS.length - 1) % FOLLOWUPS.length;
+    } else if (btn === "RIGHT") {
+      state.chipIdx = (state.chipIdx + 1) % FOLLOWUPS.length;
+    } else if (btn === "A") {
+      if (state.chipIdx === 3) { state.oskOpen = true; render(); return; }
+      appendFollowupToActiveChat(FOLLOWUPS[state.chipIdx]);
+      return;
+    }
+    render();
+    return;
+  }
+
+  if (isAi && state.aiMode === "new") {
+    if (btn === "UP") {
+      state.starterIdx = (state.starterIdx - 1 + STARTER_PROMPTS.length) % STARTER_PROMPTS.length;
+    } else if (btn === "DOWN") {
+      state.starterIdx = (state.starterIdx + 1) % STARTER_PROMPTS.length;
+    } else if (btn === "A") {
+      const p = STARTER_PROMPTS[state.starterIdx];
+      startNewChatFromPrompt(p.title, p.q, p.a);
+      return;
+    } else if (btn === "B" || btn === "LEFT" || btn === "HOME") {
+      state.aiMode = "list";
+    }
+    render();
+    return;
+  }
+
+  if (!isAi && state.subOpen) {
+    if (btn === "B" || btn === "HOME") state.subOpen = false;
+    render();
+    return;
+  }
+
+  const isGames = MODULES[state.modIdx].id === "games";
+
+  if (btn === "L1") {
+    state.modIdx = (state.modIdx - 1 + modLen) % modLen;
+    state.itemIdx = 0;
+    state.aiMode = "list";
+  } else if (btn === "R1") {
+    state.modIdx = (state.modIdx + 1) % modLen;
+    state.itemIdx = 0;
+    state.aiMode = "list";
+  } else if (isGames) {
+    const len = MODULES[state.modIdx].items.length;
+    if (btn === "LEFT") {
+      state.itemIdx = (state.itemIdx - 1 + len) % len;
+      updateGamesCarouselSmooth();
+      return;
+    } else if (btn === "RIGHT") {
+      state.itemIdx = (state.itemIdx + 1) % len;
+      updateGamesCarouselSmooth();
+      return;
+    } else if (btn === "Y") {
+      state.gameShotFlip = !state.gameShotFlip;
+      updateGamesCarouselSmooth();
+      return;
+    } else if (btn === "A") {
+      state.subOpen = true;
+    }
+  } else if (isApps) {
+    if (btn === "LEFT") {
+      if (state.itemIdx === 0 || state.itemIdx === 5 || state.itemIdx === 10) {
+        state.modIdx = (state.modIdx - 1 + modLen) % modLen;
+        state.itemIdx = 0;
+      } else {
+        state.itemIdx -= 1;
+      }
+    } else if (btn === "RIGHT") {
+      if (state.itemIdx === 4 || state.itemIdx === 9 || state.itemIdx === 12) {
+        state.modIdx = (state.modIdx + 1) % modLen;
+        state.itemIdx = 0;
+      } else {
+        state.itemIdx += 1;
+      }
+    } else if (btn === "UP") {
+      if (state.itemIdx >= 5 && state.itemIdx <= 9) state.itemIdx -= 5;
+      else if (state.itemIdx === 10) state.itemIdx = 5;
+      else if (state.itemIdx === 11) state.itemIdx = 6;
+      else if (state.itemIdx === 12) state.itemIdx = 8;
+    } else if (btn === "DOWN") {
+      if (state.itemIdx <= 4) state.itemIdx += 5;
+      else if (state.itemIdx === 5) state.itemIdx = 10;
+      else if (state.itemIdx === 6 || state.itemIdx === 7) state.itemIdx = 11;
+      else if (state.itemIdx === 8 || state.itemIdx === 9) state.itemIdx = 12;
+    } else if (btn === "A") {
+      state.subOpen = true;
+    }
+  } else if (btn === "LEFT") {
+    state.modIdx = (state.modIdx - 1 + modLen) % modLen;
+    state.itemIdx = 0;
+    state.aiMode = "list";
+  } else if (btn === "RIGHT") {
+    state.modIdx = (state.modIdx + 1) % modLen;
+    state.itemIdx = 0;
+    state.aiMode = "list";
+  } else if (btn === "UP") {
+    const len = isAi ? Math.min(CHAT_HISTORY.length, 6) + 1 : MODULES[state.modIdx].items.length;
+    state.itemIdx = (state.itemIdx - 1 + len) % len;
+  } else if (btn === "DOWN") {
+    const len = isAi ? Math.min(CHAT_HISTORY.length, 6) + 1 : MODULES[state.modIdx].items.length;
+    state.itemIdx = (state.itemIdx + 1) % len;
+  } else if (btn === "A") {
+    if (isAi) {
+      if (state.itemIdx === 0) {
+        state.aiMode = "new";
+        state.starterIdx = 0;
+      } else {
+        state.activeChatIdx = state.itemIdx - 1;
+        state.aiMode = "chat";
+      }
+    } else {
+      state.subOpen = true;
+    }
+  }
+
+  render();
+}
+
+function toggleTheme() {
+  state.light = !state.light;
+  document.getElementById("themeToggle").textContent = state.light ? "Theme: Light" : "Theme: Dark";
+  render();
+}
+
+document.querySelectorAll("[data-scale]").forEach(btn => {
+  btn.addEventListener("click", () => {
+    document.querySelectorAll("[data-scale]").forEach(b => b.classList.remove("active"));
+    btn.classList.add("active");
+    document.documentElement.style.setProperty("--scale", btn.dataset.scale);
+  });
+});
+
+document.getElementById("themeToggle").addEventListener("click", toggleTheme);
+
+document.getElementById("bezelToggle").addEventListener("click", e => {
+  const shell = document.getElementById("deviceShell");
+  const isFrameless = shell.classList.toggle("frameless");
+  e.target.classList.toggle("active", !isFrameless);
+  e.target.textContent = isFrameless ? "RP2 Controls: Off" : "RP2 Controls: On";
+});
+
+document.getElementById("bootReplayBtn").addEventListener("click", () => {
+  triggerBootIntro(true);
+});
+
+document.querySelectorAll("[data-btn]").forEach(btn => {
+  btn.addEventListener("click", () => handleButton(btn.dataset.btn));
+});
+
+window.addEventListener("keydown", e => {
+  if (state.searchOpen) {
+    if (e.key === "Escape" || e.key === "Tab") {
+      e.preventDefault();
+      state.searchOpen = false;
+      render();
+      return;
+    }
+    if (e.key === "Backspace") {
+      e.preventDefault();
+      state.searchText = state.searchText.slice(0, -1);
+      state.searchSel = 0;
+      render();
+      return;
+    }
+    if (e.key === "Enter") {
+      e.preventDefault();
+      const hits = getSearchMatches();
+      openSearchMatch(hits[state.searchSel]);
+      return;
+    }
+    if (e.key === "ArrowUp") {
+      e.preventDefault();
+      handleButton("L1");
+      return;
+    }
+    if (e.key === "ArrowDown") {
+      e.preventDefault();
+      handleButton("R1");
+      return;
+    }
+    if (e.key.length === 1 && !e.metaKey && !e.ctrlKey) {
+      e.preventDefault();
+      state.searchText += e.key.toUpperCase();
+      state.searchSel = 0;
+      render();
+      return;
+    }
+  }
+  const map = {
+    ArrowUp: "UP", w: "UP", k: "UP",
+    ArrowDown: "DOWN", s: "DOWN", j: "DOWN",
+    ArrowLeft: "LEFT", a: "LEFT", h: "LEFT",
+    ArrowRight: "RIGHT", d: "RIGHT", l: "RIGHT",
+    Enter: "A", z: "A",
+    Escape: "B", Backspace: "B",
+    x: "X", y: "Y",
+    Tab: "SELECT",
+    q: "L1", e: "R1"
+  };
+  if (e.key >= "1" && e.key <= "4") {
+    state.modIdx = Number(e.key) - 1;
+    state.itemIdx = 0;
+    state.aiMode = "list";
+    state.subOpen = false;
+    state.modelPickerOpen = false;
+    state.oskOpen = false;
+    render();
+    return;
+  }
+  if (map[e.key]) {
+    e.preventDefault();
+    handleButton(map[e.key]);
+  }
+});
+
+triggerBootIntro(false);
+</script>
+</body>
+</html>
