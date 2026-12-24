@@ -29,6 +29,8 @@
 #include "hd_font.h"
 #include "hd_icons.h"
 #include "kage_screens.h"
+#include "smw_screens.h"
+#include "sotn_screens.h"
 #include "tetris_screens.h"
 #include "yt_logo.h"
 
@@ -216,7 +218,7 @@ static const char *YT_PRESETS[8] = {
 };
 #define YT_PRESET_COUNT 8
 static int g_yt_preset_idx = 0;
-static int g_audio_vol = 10;
+static int g_audio_vol = 5;
 
 static const char *RAIL_TITLES[RAIL_COUNT] = { "AI AGENTS", "GAMES", "APPS", "SYSTEM" };
 
@@ -368,11 +370,21 @@ static void start_osk_llm_sug(const char *prompt) {
     if (access(RP2LLM_BIN, X_OK) != 0 || g_model_count == 0) return;
 
     int best = -1;
-    long best_mb = 100000;
     for (int i = 0; i < g_model_count; i++) {
-        if (g_models[i].is_rp2m && g_models[i].size_mb > 0 && g_models[i].size_mb < best_mb) {
-            best_mb = g_models[i].size_mb;
-            best = i;
+        if (g_models[i].is_rp2m && strcasestr(g_models[i].name, "qwen")) { best = i; break; }
+    }
+    if (best < 0) {
+        for (int i = 0; i < g_model_count; i++) {
+            if (g_models[i].is_rp2m && strcasestr(g_models[i].name, "llama")) { best = i; break; }
+        }
+    }
+    if (best < 0) {
+        long best_mb = 0;
+        for (int i = 0; i < g_model_count; i++) {
+            if (g_models[i].is_rp2m && g_models[i].size_mb > best_mb) {
+                best_mb = g_models[i].size_mb;
+                best = i;
+            }
         }
     }
     if (best < 0) return;
@@ -386,9 +398,7 @@ static void start_osk_llm_sug(const char *prompt) {
         int dn = open("/dev/null", O_WRONLY);
         if (dn >= 0) { dup2(dn, STDERR_FILENO); close(dn); }
         close(pfd[1]);
-        char q[256];
-        snprintf(q, sizeof(q), "Give 3 single next words to continue: %s", prompt);
-        execl(RP2LLM_BIN, RP2LLM_BIN, "-m", g_models[best].path, "-t", "4", "-n", "12", "--temp", "0.2", "-p", q, (char *)NULL);
+        execl(RP2LLM_BIN, RP2LLM_BIN, "-m", g_models[best].path, "-t", "4", "--predict-next", "-p", prompt, (char *)NULL);
         _exit(127);
     }
     close(pfd[1]);
@@ -746,10 +756,10 @@ static int count_wrapped_lines(const HdFont *font, int max_w, const char *s) {
 }
 
 static int max_chat_scroll(const Framebuffer *fb) {
-    int mw = g_has_session ? (fb->width - 70) : (fb->width - 230);
-    int top_y = g_has_session ? 80 : 180;
-    int total = count_wrapped_lines(&FONT_MD, mw - 28, g_chat_output);
-    int vis = (388 - top_y) / FONT_MD.line_h;
+    int mw = fb->width - 32;
+    int top_y = 78;
+    int total = count_wrapped_lines(&FONT_MD, mw, g_chat_output);
+    int vis = (394 - top_y) / FONT_MD.line_h;
     if (vis < 1) vis = 1;
     return (total > vis) ? (total - vis) : 0;
 }
@@ -3041,7 +3051,7 @@ static void read_battery_status(int *pct_out, int *charging_out) {
     if (f) {
         char st[32] = { 0 };
         if (fgets(st, sizeof(st), f)) {
-            if (strncmp(st, "Charging", 8) == 0) *charging_out = 1;
+            if (strncmp(st, "Charging", 8) == 0 || strncmp(st, "Full", 4) == 0) *charging_out = 1;
         }
         fclose(f);
     }
@@ -3250,19 +3260,19 @@ static void draw_agent_pane(Framebuffer *fb, int cursor, int focus_main) {
         int mx = 16, mw = fb->width - 32;
         const char *mname = (g_model_count > 0) ? g_models[g_selected_model].name : "No Model";
         if (g_is_thinking) {
-            draw_thinking_dots(fb, mx, 50, g_think_frame, th->accent, th->border);
+            draw_thinking_dots(fb, mx, 53, g_think_frame, th->accent, th->border);
             char thdr[96];
             snprintf(thdr, sizeof(thdr), "STREAMING  %.1fs  |  %s", g_think_elapsed, mname);
-            fb_draw_hd_text(fb, &FONT_XS, mx + 20, 50, mw - 24, thdr, th->accent);
+            fb_draw_hd_text(fb, &FONT_SM, mx + 22, hd_center_y(&FONT_SM, 46, 24), mw - 26, thdr, th->accent);
         } else {
             char hdr[96];
             snprintf(hdr, sizeof(hdr), "%s  |  %s  [Y: MODEL]",
                      g_chats[g_active_chat].title, mname);
-            fb_draw_hd_text(fb, &FONT_XS, mx, 50, mw - 80, hdr, th->accent);
-            fb_draw_hd_text(fb, &FONT_XS, mx + mw - 64, 50, 64, "B: BACK", th->dim);
+            fb_draw_hd_text(fb, &FONT_SM, mx, hd_center_y(&FONT_SM, 46, 24), mw - 88, hdr, th->accent);
+            fb_draw_hd_text(fb, &FONT_SM, mx + mw - 76, hd_center_y(&FONT_SM, 46, 24), 76, "B: BACK", th->dim);
         }
-        fb_fill_rect_rgb(fb, mx, 68, mw, 1, th->border);
-        fb_draw_hd_wrapped(fb, &FONT_SM, mx, 76, mw, 392, g_chat_output, th->text, g_chat_scroll);
+        fb_fill_rect_rgb(fb, mx, 71, mw, 1, th->border);
+        fb_draw_hd_wrapped(fb, &FONT_MD, mx, 78, mw, 394, g_chat_output, th->text, g_chat_scroll);
 
         fb_fill_rect_rgb(fb, mx, 400, mw, 1, th->border);
         int gap = 8;
@@ -3273,7 +3283,7 @@ static void draw_agent_pane(Framebuffer *fb, int cursor, int focus_main) {
             const char *label = (i < 3) ? g_followups[i] : "Type (X)";
             fb_fill_rect_rgb(fb, cx, 408, cw, 30, sel ? th->accent : th->card);
             fb_draw_rrect(fb, cx, 408, cw, 30, 0, sel ? th->accent : th->border);
-            fb_draw_hd_text(fb, &FONT_XS, cx + 8, 417, cw - 14, label, sel ? th->bg : th->dim);
+            fb_draw_hd_text(fb, &FONT_SM, cx + 8, hd_center_y(&FONT_SM, 408, 30), cw - 14, label, sel ? th->bg : th->dim);
         }
         return;
     }
@@ -3335,13 +3345,13 @@ static void draw_agent_pane(Framebuffer *fb, int cursor, int focus_main) {
         fb_draw_hd_text(fb, &FONT_XS, rx + rw - mw, 50, mw + 4, mb, th->accent);
         fb_fill_rect_rgb(fb, rx, 68, rw, 1, th->border);
 
-        fb_draw_hd_wrapped(fb, &FONT_MD, rx, 80, rw, 132, g_chats[idx].prompt, th->accent, 0);
-        fb_draw_hd_wrapped(fb, &FONT_SM, rx, 142, rw, 392, g_chats[idx].reply, th->text, 0);
+        fb_draw_hd_wrapped(fb, &FONT_MD, rx, 78, rw, 134, g_chats[idx].prompt, th->accent, 0);
+        fb_draw_hd_wrapped(fb, &FONT_MD, rx, 142, rw, 394, g_chats[idx].reply, th->text, 0);
 
         fb_fill_rect_rgb(fb, rx, 404, rw, 1, th->border);
-        fb_draw_hd_text(fb, &FONT_XS, rx, 416, 220, "Continue this session", th->dim);
-        fb_fill_rect_rgb(fb, rx + rw - 88, 410, 88, 26, th->accent);
-        fb_draw_hd_text(fb, &FONT_XS, rx + rw - 76, 417, 72, "[A] OPEN", th->bg);
+        fb_draw_hd_text(fb, &FONT_SM, rx, hd_center_y(&FONT_SM, 408, 30), 220, "Continue this session", th->dim);
+        fb_fill_rect_rgb(fb, rx + rw - 96, 408, 96, 30, th->accent);
+        fb_draw_hd_text(fb, &FONT_SM, rx + rw - 84, hd_center_y(&FONT_SM, 408, 30), 80, "[A] OPEN", th->bg);
     }
 }
 
@@ -3349,10 +3359,101 @@ static void run_llm_prompt(Framebuffer *fb, const char *prompt, int cursor, int 
 
 #include "pocket_views.h"
 
+static int fetch_llm_web_context(const char *prompt, char *out, size_t out_sz) {
+    out[0] = '\0';
+    if (net_link_state() <= 0 || !prompt || !prompt[0]) return 0;
+    char enc[256];
+    goog_url_encode(prompt, enc, sizeof(enc));
+
+    char cmd[512];
+    snprintf(cmd, sizeof(cmd),
+             "curl -sL --max-time 3 'https://api.duckduckgo.com/?q=%s&format=json&no_html=1&skip_disambig=1' 2>/dev/null",
+             enc);
+    FILE *fp = popen(cmd, "r");
+    if (fp) {
+        char buf[4096];
+        size_t n = fread(buf, 1, sizeof(buf) - 1, fp);
+        pclose(fp);
+        buf[n] = '\0';
+        const char *k = strstr(buf, "\"AbstractText\":\"");
+        if (k) {
+            k += 16;
+            size_t oi = 0;
+            while (*k && *k != '"' && oi + 1 < out_sz && oi < 220) {
+                if (*k == '\\' && k[1]) {
+                    k++;
+                    if (*k == 'n' || *k == 'r') out[oi++] = ' ';
+                    else out[oi++] = *k;
+                    k++;
+                } else {
+                    out[oi++] = (*k == '\n' || *k == '\r') ? ' ' : *k;
+                    k++;
+                }
+            }
+            out[oi] = '\0';
+            if (oi > 16) return 1;
+        }
+    }
+
+    snprintf(cmd, sizeof(cmd),
+             "curl -sL --max-time 3 'https://news.google.com/rss/search?q=%s&hl=en-US&gl=US&ceid=US:en' 2>/dev/null",
+             enc);
+    fp = popen(cmd, "r");
+    if (!fp) return 0;
+    char xml[8192];
+    size_t n = fread(xml, 1, sizeof(xml) - 1, fp);
+    pclose(fp);
+    xml[n] = '\0';
+
+    size_t oi = 0;
+    int items = 0;
+    const char *p = strstr(xml, "<item>");
+    while (p && items < 3 && oi + 20 < out_sz && oi < 220) {
+        const char *t1 = strstr(p, "<title>");
+        if (!t1) break;
+        t1 += 7;
+        const char *t2 = strstr(t1, "</title>");
+        if (!t2) break;
+        if (items > 0 && oi + 3 < out_sz) {
+            out[oi++] = ' '; out[oi++] = '|'; out[oi++] = ' ';
+        }
+        for (const char *c = t1; c < t2 && oi + 1 < out_sz && oi < 220; c++) {
+            if (*c == '&') {
+                const char *semi = strchr(c, ';');
+                if (semi && semi < t2 && semi - c <= 8) { c = semi; out[oi++] = ' '; continue; }
+            }
+            out[oi++] = (*c == '\n' || *c == '\r') ? ' ' : *c;
+        }
+        out[oi] = '\0';
+        items++;
+        p = strstr(t2, "<item>");
+    }
+    return oi > 12;
+}
+
 static void run_llm_prompt(Framebuffer *fb, const char *prompt, int cursor, int in_fds[MAX_EVENTS], int in_cnt, int is_followup) {
     if (g_model_count == 0) {
         snprintf(g_chat_output, sizeof(g_chat_output), "No models found in /mnt/internal/models or /mnt/sd/rp2os/models.");
         return;
+    }
+
+    char web_ctx[256] = "";
+    char grounded_prompt[768];
+    int used_web = 0;
+    if (!is_followup && net_link_state() > 0) {
+        snprintf(g_chat_output, sizeof(g_chat_output), "> %s\nSearching web over Wi-Fi...", prompt);
+        g_has_session = 1;
+        g_is_thinking = 1;
+        g_chat_scroll = max_chat_scroll(fb);
+        draw_ide_chrome(fb, RAIL_AI, "Searching web over Wi-Fi...", 1, 0);
+        draw_agent_pane(fb, cursor, 1);
+        fb_present(fb);
+        used_web = fetch_llm_web_context(prompt, web_ctx, sizeof(web_ctx));
+    }
+    if (used_web) {
+        snprintf(grounded_prompt, sizeof(grounded_prompt), "Web: %s | Question: %s", web_ctx, prompt);
+    } else {
+        snprintf(grounded_prompt, sizeof(grounded_prompt), "%s", prompt);
     }
 
     int use_daemon = g_models[g_selected_model].is_rp2m && access(RP2LLM_BIN, X_OK) == 0;
@@ -3369,9 +3470,9 @@ static void run_llm_prompt(Framebuffer *fb, const char *prompt, int cursor, int 
         stop_llm_daemon();
         char full_prompt[1024];
         if (is_followup && g_prev_context[0] != '\0') {
-            snprintf(full_prompt, sizeof(full_prompt), "Context: %s\nFollow-up: %s", g_prev_context, prompt);
+            snprintf(full_prompt, sizeof(full_prompt), "Context: %s\nFollow-up: %s", g_prev_context, grounded_prompt);
         } else {
-            snprintf(full_prompt, sizeof(full_prompt), "%s", prompt);
+            snprintf(full_prompt, sizeof(full_prompt), "%s", grounded_prompt);
         }
         int pfd[2];
         if (pipe(pfd) < 0) return;
@@ -3434,9 +3535,9 @@ static void run_llm_prompt(Framebuffer *fb, const char *prompt, int cursor, int 
             wait_ready = 1;
         }
         if (use_daemon && !wait_ready && sent_reset && !sent_prompt) {
-            char line[512];
+            char line[800];
             size_t li = 0;
-            for (const char *p = prompt; *p && li + 2 < sizeof(line); p++) {
+            for (const char *p = grounded_prompt; *p && li + 2 < sizeof(line); p++) {
                 line[li++] = (*p == '\n' || *p == '\r') ? ' ' : *p;
             }
             line[li++] = '\n';
@@ -3552,6 +3653,7 @@ int main(void) {
     Framebuffer fb;
     fb_init(&fb);
     write_sysfs("/sys/class/leds/lcd-backlight/brightness", "180");
+    set_system_vol(g_audio_vol);
     open_retroid_input();
     int in_fds[MAX_EVENTS];
     int in_cnt = open_input_devices(in_fds);
@@ -3594,7 +3696,6 @@ int main(void) {
             if (dt >= 60.0 / (double)g_met_bpm) {
                 g_met_last = mt;
                 g_met_beat = (g_met_beat + 1) % MET_SIGS[g_met_sig_idx];
-                play_metronome_click_async(g_met_beat == 0);
                 need_redraw = 1;
             }
         }
@@ -4009,7 +4110,7 @@ int main(void) {
                       (g_osk_mode == OSK_CHATGPT || g_osk_mode == OSK_CHATGPT_KEY) ? SUB_CHATGPT :
                       (g_osk_mode == OSK_WEATHER_CITY) ? SUB_WEATHER : SUB_NONE;
             } else if (sub != SUB_NONE) {
-                if (sub == SUB_METRONOME) g_met_running = 0;
+                if (sub == SUB_METRONOME) { g_met_running = 0; metronome_audio_stop(); }
                 sub = SUB_NONE;
             } else {
                 rail = RAIL_AI;
@@ -4229,25 +4330,38 @@ int main(void) {
                 g_sw_running = 0; g_sw_accum = 0.0; g_sw_lap_cnt = 0;
             }
         } else if (sub == SUB_METRONOME) {
-            if (b == UI_B) { g_met_running = 0; sub = SUB_NONE; }
+            if (b == UI_B) { g_met_running = 0; metronome_audio_stop(); sub = SUB_NONE; }
             else if (b == UI_A || b == UI_START) {
                 g_met_running = !g_met_running;
                 if (g_met_running) {
                     g_met_beat = 0;
                     gettimeofday(&g_met_last, NULL);
-                    play_metronome_click_async(1);
+                    metronome_audio_start(g_met_bpm, MET_SIGS[g_met_sig_idx]);
+                } else {
+                    metronome_audio_stop();
                 }
-            } else if (b == UI_LEFT && g_met_bpm > 40) g_met_bpm -= 5;
-            else if (b == UI_RIGHT && g_met_bpm < 220) g_met_bpm += 5;
-            else if (b == UI_UP) g_met_sig_idx = (g_met_sig_idx + 1) % 4;
-            else if (b == UI_DOWN) g_met_sig_idx = (g_met_sig_idx + 3) % 4;
-            else if (b == UI_Y) {
+            } else if (b == UI_LEFT && g_met_bpm > 40) {
+                g_met_bpm -= 5;
+                if (g_met_running) { g_met_beat = 0; gettimeofday(&g_met_last, NULL); metronome_audio_start(g_met_bpm, MET_SIGS[g_met_sig_idx]); }
+            } else if (b == UI_RIGHT && g_met_bpm < 220) {
+                g_met_bpm += 5;
+                if (g_met_running) { g_met_beat = 0; gettimeofday(&g_met_last, NULL); metronome_audio_start(g_met_bpm, MET_SIGS[g_met_sig_idx]); }
+            } else if (b == UI_UP) {
+                g_met_sig_idx = (g_met_sig_idx + 1) % 4;
+                if (g_met_running) { g_met_beat = 0; gettimeofday(&g_met_last, NULL); metronome_audio_start(g_met_bpm, MET_SIGS[g_met_sig_idx]); }
+            } else if (b == UI_DOWN) {
+                g_met_sig_idx = (g_met_sig_idx + 3) % 4;
+                if (g_met_running) { g_met_beat = 0; gettimeofday(&g_met_last, NULL); metronome_audio_start(g_met_bpm, MET_SIGS[g_met_sig_idx]); }
+            } else if (b == UI_Y) {
                 struct timeval now_t;
                 gettimeofday(&now_t, NULL);
                 double dt = (double)(now_t.tv_sec - g_met_tap_last.tv_sec) + (double)(now_t.tv_usec - g_met_tap_last.tv_usec) * 1e-6;
                 if (dt > 0.25 && dt < 1.6) {
                     int nb = (int)(60.0 / dt + 0.5);
-                    if (nb >= 40 && nb <= 220) g_met_bpm = nb;
+                    if (nb >= 40 && nb <= 220) {
+                        g_met_bpm = nb;
+                        if (g_met_running) { g_met_beat = 0; gettimeofday(&g_met_last, NULL); metronome_audio_start(g_met_bpm, MET_SIGS[g_met_sig_idx]); }
+                    }
                 }
                 g_met_tap_last = now_t;
             }
@@ -4487,11 +4601,11 @@ int main(void) {
         } else if (rail == RAIL_GAMES) {
             if (b == UI_LEFT) {
                 int prev = cursor;
-                cursor = (cursor + 4) % 5;
+                cursor = (cursor + GAME_COUNT - 1) % GAME_COUNT;
                 animate_games_carousel(&fb, prev, cursor, -1);
             } else if (b == UI_RIGHT) {
                 int prev = cursor;
-                cursor = (cursor + 1) % 5;
+                cursor = (cursor + 1) % GAME_COUNT;
                 animate_games_carousel(&fb, prev, cursor, 1);
             } else if (b == UI_Y) {
                 g_game_shot_flip = !g_game_shot_flip;
@@ -4506,6 +4620,10 @@ int main(void) {
                     launch_retro_game("/usr/lib/libretro/fceumm_libretro.so", "/usr/share/roms/nes/CircusCharlie.nes", in_fds, in_cnt);
                 } else if (cursor == 4) {
                     launch_retro_game("/usr/lib/libretro/gpsp_libretro.so", "/mnt/internal/roms/gba/PokemonEmerald.gba", in_fds, in_cnt);
+                } else if (cursor == 5) {
+                    launch_retro_game("/usr/lib/libretro/snes9x2005_libretro.so", "/usr/share/roms/snes/SuperMarioWorld.smc", in_fds, in_cnt);
+                } else if (cursor == 6) {
+                    launch_retro_game("/usr/lib/libretro/pcsx_rearmed_libretro.so", "/mnt/internal/roms/ps1/Castlevania - Symphony of the Night (USA).cue", in_fds, in_cnt);
                 }
             }
         } else if (rail == RAIL_APPS) {

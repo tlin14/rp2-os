@@ -757,6 +757,115 @@ static void run_turn(Rp2Model *m, RunState *st, SpinPool *pool, int *kv_pos,
     }
 }
 
+static void run_predict_next(Rp2Model *m, RunState *st, SpinPool *pool, const char *raw_prompt) {
+    char clean[256];
+    char prefix[32] = "";
+    size_t rlen = strlen(raw_prompt);
+    while (rlen > 0 && (raw_prompt[rlen - 1] == '\n' || raw_prompt[rlen - 1] == '\r')) rlen--;
+
+    int trailing_sp = (rlen > 0 && raw_prompt[rlen - 1] == ' ');
+    size_t ctx_len = rlen;
+    if (trailing_sp) {
+        while (ctx_len > 0 && raw_prompt[ctx_len - 1] == ' ') ctx_len--;
+    } else {
+        size_t sp = rlen;
+        while (sp > 0 && raw_prompt[sp - 1] != ' ') sp--;
+        if (sp > 0) {
+            size_t plen = rlen - sp;
+            if (plen >= sizeof(prefix)) plen = sizeof(prefix) - 1;
+            for (size_t i = 0; i < plen; i++) {
+                char c = raw_prompt[sp + i];
+                if (c >= 'a' && c <= 'z') c = (char)(c - 32);
+                prefix[i] = c;
+            }
+            prefix[plen] = '\0';
+            ctx_len = sp;
+            while (ctx_len > 0 && raw_prompt[ctx_len - 1] == ' ') ctx_len--;
+        }
+    }
+
+    if (ctx_len >= sizeof(clean)) ctx_len = sizeof(clean) - 1;
+    for (size_t i = 0; i < ctx_len; i++) {
+        char c = raw_prompt[i];
+        if (i == 0 && c >= 'a' && c <= 'z') c = (char)(c - 32);
+        else if (i > 0 && c >= 'A' && c <= 'Z') c = (char)(c + 32);
+        clean[i] = c;
+    }
+    clean[ctx_len] = '\0';
+    if (ctx_len == 0) return;
+
+    int toks[160];
+    int n = 0;
+    if (m->h.arch_id == 0) toks[n++] = (int)m->h.bos_id;
+    n += encode_greedy(m, clean, toks + n, 140);
+    if (n <= 0) return;
+
+    for (int i = 0; i < n; i++) {
+        forward_token(m, st, pool, toks[i], i, i == n - 1);
+    }
+
+    char top_words[3][24];
+    float top_scores[3] = { -1e30f, -1e30f, -1e30f };
+    int found = 0;
+    size_t pre_len = strlen(prefix);
+
+    for (uint32_t i = 0; i < m->h.vocab_size; i++) {
+        float sc = st->logits[i];
+        if (found == 3 && sc <= top_scores[2]) continue;
+        const unsigned char *p = (const unsigned char *)m->vocab[i];
+        if (p[0] == 0xC4 && p[1] == 0xA0) p += 2;
+        else if (p[0] == 0xE2 && p[1] == 0x96 && p[2] == 0x81) p += 3;
+        else if (p[0] == ' ') p += 1;
+        else continue;
+
+        char w[24];
+        size_t wi = 0;
+        int ok = 1;
+        while (*p) {
+            unsigned char c = *p++;
+            if (c >= 'a' && c <= 'z') c = (unsigned char)(c - 32);
+            if (c < 'A' || c > 'Z' || wi + 1 >= sizeof(w)) { ok = 0; break; }
+            w[wi++] = (char)c;
+        }
+        w[wi] = '\0';
+        if (!ok || wi < 2) continue;
+        if (pre_len > 0 && (wi <= pre_len || strncmp(w, prefix, pre_len) != 0)) continue;
+
+        int dup = -1;
+        for (int k = 0; k < found; k++) {
+            if (strcmp(top_words[k], w) == 0) { dup = k; break; }
+        }
+        if (dup >= 0) {
+            if (sc > top_scores[dup]) {
+                top_scores[dup] = sc;
+                while (dup > 0 && top_scores[dup] > top_scores[dup - 1]) {
+                    float ts = top_scores[dup - 1]; top_scores[dup - 1] = top_scores[dup]; top_scores[dup] = ts;
+                    char tw[24]; memcpy(tw, top_words[dup - 1], 24); memcpy(top_words[dup - 1], top_words[dup], 24); memcpy(top_words[dup], tw, 24);
+                    dup--;
+                }
+            }
+            continue;
+        }
+
+        int pos = found < 3 ? found++ : 2;
+        if (pos == 2 && sc <= top_scores[2]) continue;
+        top_scores[pos] = sc;
+        memcpy(top_words[pos], w, 24);
+        while (pos > 0 && top_scores[pos] > top_scores[pos - 1]) {
+            float ts = top_scores[pos - 1]; top_scores[pos - 1] = top_scores[pos]; top_scores[pos] = ts;
+            char tw[24]; memcpy(tw, top_words[pos - 1], 24); memcpy(top_words[pos - 1], top_words[pos], 24); memcpy(top_words[pos], tw, 24);
+            pos--;
+        }
+    }
+
+    for (int i = 0; i < found; i++) {
+        if (i > 0) putchar(' ');
+        fputs(top_words[i], stdout);
+    }
+    putchar('\n');
+    fflush(stdout);
+}
+
 int main(int argc, char **argv) {
     const char *model_path = NULL;
     const char *prompt = "Explain how an ARM CPU executes instructions in 3 concise bullet points.";
@@ -765,6 +874,7 @@ int main(int argc, char **argv) {
     float temp = 0.0f;
     int bench = 0;
     int interactive = 0;
+    int predict_next = 0;
 
     for (int i = 1; i < argc; i++) {
         if (strcmp(argv[i], "-m") == 0 && i + 1 < argc) model_path = argv[++i];
@@ -774,6 +884,7 @@ int main(int argc, char **argv) {
         else if (strcmp(argv[i], "--temp") == 0 && i + 1 < argc) temp = strtof(argv[++i], NULL);
         else if (strcmp(argv[i], "--bench") == 0) bench = 1;
         else if (strcmp(argv[i], "--interactive") == 0) interactive = 1;
+        else if (strcmp(argv[i], "--predict-next") == 0) predict_next = 1;
     }
     if (!model_path) {
         fprintf(stderr, "Usage: %s -m <model.rp2m> [-p prompt] [-n tokens] [-t threads] [--temp f] [--bench] [--interactive]\n", argv[0]);
@@ -796,7 +907,9 @@ int main(int argc, char **argv) {
     uint64_t rng = (uint64_t)time(NULL) ^ (uint64_t)getpid();
     int kv_pos = 0;
 
-    if (interactive) {
+    if (predict_next) {
+        run_predict_next(&m, &st, &pool, prompt);
+    } else if (interactive) {
         putchar(4);
         fflush(stdout);
         char line[1024];

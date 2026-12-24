@@ -11,7 +11,7 @@ case "$CMD" in
       amixer -D hw:0 cset name='Ext_Speaker_Amp_Switch' 1 >/dev/null 2>&1 || true
       amixer -D hw:0 cset name='Ext_Speaker_Use' 1 >/dev/null 2>&1 || true
       amixer -D hw:0 cset name='Headset_Speaker_Amp_Switch' 1 >/dev/null 2>&1 || true
-      amixer -D hw:0 cset name='Audio_Speaker_PGA_gain' 10 >/dev/null 2>&1 || true
+      amixer -D hw:0 cset name='Audio_Speaker_PGA_gain' 5 >/dev/null 2>&1 || true
       amixer -D hw:0 cset name='Headset_PGAL_GAIN' 2 >/dev/null 2>&1 || true
       amixer -D hw:0 cset name='Headset_PGAR_GAIN' 2 >/dev/null 2>&1 || true
       amixer -D hw:0 cset name='Lineout_PGAL_GAIN' 2 >/dev/null 2>&1 || true
@@ -19,7 +19,7 @@ case "$CMD" in
     fi
     ;;
   vol)
-    LVL="${2:-10}"
+    LVL="${2:-5}"
     [ "$LVL" -lt 0 ] 2>/dev/null && LVL=0
     [ "$LVL" -gt 15 ] 2>/dev/null && LVL=15
     if [ -e /dev/snd/controlC0 ] && [ -x /usr/bin/amixer ]; then

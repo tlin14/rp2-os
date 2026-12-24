@@ -29,26 +29,35 @@ static const MetroApp METRO_APPS[13] = {
     { "Art Wall", "Digital Art Display", "Ambient 60 FPS generative digital art gallery with optional desk clock overlay.", "ART", {67,56,202}, {255,255,255}, 1, 4, ICON_METRO_ARTWALL }
 };
 
-static const char *GAME_NAMES[5] = { "Tetris", "Contra", "Legend of Kage", "Circus Charlie", "Pokemon Emerald" };
-static const char *GAME_TAGS[5] = { "NES Puzzle | 60 FPS", "NES Action | 60 FPS", "NES Ninja | 60 FPS", "NES Arcade | 60 FPS", "GBA RPG | 1x-8x FF" };
-static const char *GAME_BADGES[5] = { "NES", "NES", "NES", "NES", "GBA" };
-static const char *GAME_DESCS[5] = {
+#define GAME_COUNT 7
+static const char *GAME_NAMES[GAME_COUNT] = {
+    "Tetris", "Contra", "Legend of Kage", "Circus Charlie",
+    "Pokemon Emerald", "Super Mario World", "Castlevania: SOTN"
+};
+static const char *GAME_TAGS[GAME_COUNT] = {
+    "NES Puzzle | 60 FPS", "NES Action | 60 FPS", "NES Ninja | 60 FPS", "NES Arcade | 60 FPS",
+    "GBA RPG | 1x-8x FF", "SNES Platformer | 60 FPS", "PS1 Metroidvania | 60 FPS"
+};
+static const char *GAME_BADGES[GAME_COUNT] = { "NES", "NES", "NES", "NES", "GBA", "SNES", "PS1" };
+static const char *GAME_DESCS[GAME_COUNT] = {
     "Tengen's classic NES Tetris. A/B: Rotate, R2/L2: Speed, HOME: Save/Load Menu.",
     "Konami's 1988 run-and-gun classic. B: Shoot, Y: Turbo, A: Jump, HOME: Menu.",
     "Taito's 1986 ninja action classic. B: Sword, A: Shuriken, Up: Leap, HOME: Menu.",
     "Konami's 1986 circus arcade classic. Jump flaming rings and walk tightropes.",
-    "Hoenn Pokemon RPG on GBA with auto saves and R2/L2 fast-forward (1x-8x)."
+    "Hoenn Pokemon RPG on GBA with auto saves and R2/L2 fast-forward (1x-8x).",
+    "Nintendo's 1990 SNES masterpiece. B: Jump, Y: Run, A: Spin Jump, HOME: Menu.",
+    "Konami's 1997 PS1 gothic classic. ARMv7 dynarec + NEON GPU, HOME: Save/Load."
 };
 
 #define GAME_BG_Y 44
 #define GAME_BG_H 404
 
-static uint32_t *g_game_bg_cache[5] = { NULL, NULL, NULL, NULL, NULL };
+static uint32_t *g_game_bg_cache[GAME_COUNT] = { NULL, NULL, NULL, NULL, NULL, NULL, NULL };
 static int g_game_bg_theme = -1;
 static int g_game_bg_flip = -1;
 
 static void invalidate_game_bg_cache(void) {
-    for (int i = 0; i < 5; i++) {
+    for (int i = 0; i < GAME_COUNT; i++) {
         if (g_game_bg_cache[i]) {
             free(g_game_bg_cache[i]);
             g_game_bg_cache[i] = NULL;
@@ -146,8 +155,14 @@ static void fb_blit_rgba_scaled_fast(Framebuffer *fb, int dx, int dy, int dw, in
 
 static void draw_games_carousel_frame(Framebuffer *fb, int center_idx, float offset_cards) {
     const Theme *th = &THEMES[g_theme_idx];
-    const uint8_t *gshot1[5] = { TETRIS_SHOT_1_RGBA, CONTRA_SHOT_1_RGBA, KAGE_SHOT_1_RGBA, CIRCUS_SHOT_1_RGBA, EMERALD_SHOT_1_RGBA };
-    const uint8_t *gshot2[5] = { TETRIS_SHOT_2_RGBA, CONTRA_SHOT_2_RGBA, KAGE_SHOT_2_RGBA, CIRCUS_SHOT_2_RGBA, EMERALD_SHOT_2_RGBA };
+    const uint8_t *gshot1[GAME_COUNT] = {
+        TETRIS_SHOT_1_RGBA, CONTRA_SHOT_1_RGBA, KAGE_SHOT_1_RGBA, CIRCUS_SHOT_1_RGBA,
+        EMERALD_SHOT_1_RGBA, SMW_SHOT_1_RGBA, SOTN_SHOT_1_RGBA
+    };
+    const uint8_t *gshot2[GAME_COUNT] = {
+        TETRIS_SHOT_2_RGBA, CONTRA_SHOT_2_RGBA, KAGE_SHOT_2_RGBA, CIRCUS_SHOT_2_RGBA,
+        EMERALD_SHOT_2_RGBA, SMW_SHOT_2_RGBA, SOTN_SHOT_2_RGBA
+    };
     const uint8_t *bg_src = g_game_shot_flip ? gshot2[center_idx] : gshot1[center_idx];
 
     draw_ide_chrome(fb, RAIL_GAMES, "L/R: Game   L1/R1: Mod   A: Play   Y: Flip Shot", 1, 0);
@@ -156,7 +171,7 @@ static void draw_games_carousel_frame(Framebuffer *fb, int center_idx, float off
     int order[3] = { -1, 1, 0 };
     for (int oi = 0; oi < 3; oi++) {
         int rel = order[oi];
-        int idx = (center_idx + rel + 5) % 5;
+        int idx = (center_idx + rel + GAME_COUNT) % GAME_COUNT;
         float pos = (float)rel + offset_cards;
         float dist = fabsf(pos);
         float sc = 1.0f - 0.18f * (dist > 1.0f ? 1.0f : dist);
@@ -166,7 +181,6 @@ static void draw_games_carousel_frame(Framebuffer *fb, int center_idx, float off
         int cy = 162 - ch / 2;
         uint32_t dim_256 = (dist < 0.25f) ? 256u : 136u;
         const uint8_t *main_img = g_game_shot_flip ? gshot2[idx] : gshot1[idx];
-        const uint8_t *pip_img = g_game_shot_flip ? gshot1[idx] : gshot2[idx];
 
         fb_blit_rgba_scaled_fast(fb, cx, cy, cw, ch, main_img, CONTRA_SHOT_W, CONTRA_SHOT_H, dim_256);
         fb_draw_rrect(fb, cx - 2, cy - 2, cw + 4, ch + 4, 0, rel == 0 ? th->accent : th->border);
@@ -174,20 +188,15 @@ static void draw_games_carousel_frame(Framebuffer *fb, int center_idx, float off
             fb_draw_rrect(fb, cx - 1, cy - 1, cw + 2, ch + 2, 0, th->accent);
             char tag[24];
             snprintf(tag, sizeof(tag), "0%d | %s", idx + 1, GAME_BADGES[idx]);
-            fb_fill_rect_rgb(fb, cx + 8, cy + 8, 66, 20, th->bg);
-            fb_draw_rrect(fb, cx + 8, cy + 8, 66, 20, 0, th->accent);
-            fb_draw_hd_text(fb, &FONT_XS, cx + 14, hd_center_y(&FONT_XS, cy + 8, 20), 58, tag, th->accent);
-            int pw = 96, ph = 68;
-            int px = cx + cw - pw - 8;
-            int py = cy + ch - ph - 8;
-            fb_blit_rgba_scaled_fast(fb, px, py, pw, ph, pip_img, CONTRA_SHOT_W, CONTRA_SHOT_H, 256u);
-            fb_draw_rrect(fb, px - 1, py - 1, pw + 2, ph + 2, 0, th->accent);
+            fb_fill_rect_rgb(fb, cx + 8, cy + 8, 72, 20, th->bg);
+            fb_draw_rrect(fb, cx + 8, cy + 8, 72, 20, 0, th->accent);
+            fb_draw_hd_text(fb, &FONT_XS, cx + 14, hd_center_y(&FONT_XS, cy + 8, 20), 62, tag, th->accent);
         }
     }
 
-    int dot_total = 5 * 24 + 18;
+    int dot_total = GAME_COUNT * 24 + 18;
     int dx = (fb->width - dot_total) / 2;
-    for (int i = 0; i < 5; i++) {
+    for (int i = 0; i < GAME_COUNT; i++) {
         int dw = (i == center_idx) ? 34 : 16;
         fb_fill_rect_rgb(fb, dx, 278, dw, 3, (i == center_idx) ? th->accent : th->border);
         dx += dw + 8;
@@ -196,9 +205,9 @@ static void draw_games_carousel_frame(Framebuffer *fb, int center_idx, float off
     int mx = 18, mw = fb->width - 36, my = 294, mh = 138;
     fb_fill_rect_rgb(fb, mx, my, mw, mh, th->panel);
     fb_draw_rrect(fb, mx, my, mw, mh, 0, th->border);
-    fb_draw_hd_text(fb, &FONT_LG, mx + 14, my + 10, mw - 140, GAME_NAMES[center_idx], th->text);
-    fb_draw_hd_text(fb, &FONT_XS, mx + 14, my + 39, mw - 140, GAME_TAGS[center_idx], th->accent);
-    fb_draw_hd_wrapped(fb, &FONT_SM, mx + 14, my + 58, mw - 140, my + mh - 10, GAME_DESCS[center_idx], th->dim, 0);
+    fb_draw_hd_text(fb, &FONT_LG, mx + 14, my + 8, mw - 140, GAME_NAMES[center_idx], th->text);
+    fb_draw_hd_text(fb, &FONT_SM, mx + 14, my + 36, mw - 140, GAME_TAGS[center_idx], th->accent);
+    fb_draw_hd_wrapped(fb, &FONT_MD, mx + 14, my + 58, mw - 134, my + mh - 6, GAME_DESCS[center_idx], th->dim, 0);
 
     fb_fill_rect_rgb(fb, mx + mw - 114, my + 50, 98, 36, th->accent);
     fb_draw_hd_text(fb, &FONT_SM, mx + mw - 100, hd_center_y(&FONT_SM, my + 50, 36), 76, "[A] PLAY", th->bg);
@@ -358,7 +367,7 @@ static int build_search_hits(SearchHit out[6]) {
         lq[i] = (ch >= 'A' && ch <= 'Z') ? (char)(ch + 32) : ch;
     }
 
-    for (int i = 0; i < 5 && n < 6; i++) {
+    for (int i = 0; i < GAME_COUNT && n < 6; i++) {
         if (!ql || strcasestr(GAME_NAMES[i], lq)) {
             out[n++] = (SearchHit){ RAIL_GAMES, i, "GAMES", GAME_NAMES[i] };
         }

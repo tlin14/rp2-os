@@ -6,10 +6,10 @@
 #include <unistd.h>
 
 static int read_vol(void) {
-    int v = 10;
+    int v = 5;
     FILE *f = fopen("/tmp/rp2_vol", "r");
     if (f) {
-        if (fscanf(f, "%d", &v) != 1) v = 10;
+        if (fscanf(f, "%d", &v) != 1) v = 5;
         fclose(f);
     }
     if (v < 0) v = 0;
@@ -29,6 +29,7 @@ int main(int argc, char **argv) {
     int (*p_set)(void *, int, int, unsigned int, unsigned int, int, unsigned int) = dlsym(lib, "snd_pcm_set_params");
     long (*p_writei)(void *, const void *, unsigned long) = dlsym(lib, "snd_pcm_writei");
     int (*p_recover)(void *, int, int) = dlsym(lib, "snd_pcm_recover");
+    int (*p_drain)(void *) = dlsym(lib, "snd_pcm_drain");
     int (*p_close)(void *) = dlsym(lib, "snd_pcm_close");
     if (!p_open || !p_set || !p_writei || !p_recover || !p_close) return 2;
 
@@ -52,7 +53,7 @@ int main(int argc, char **argv) {
         if (frames == 0) break;
 
         if ((chunks++ % 16) == 0) vol = read_vol();
-        int32_t gain = (vol <= 0) ? 0 : ((vol * vol * 96) / 225);
+        int32_t gain = (vol <= 0) ? 0 : ((vol * vol * 224) / 225);
         for (size_t i = 0; i < frames * 2; i++) {
             buf[i] = (int16_t)(((int32_t)buf[i] * gain) >> 8);
         }
@@ -70,6 +71,7 @@ int main(int argc, char **argv) {
         }
     }
 
+    if (p_drain) p_drain(pcm);
     p_close(pcm);
     dlclose(lib);
     return 0;

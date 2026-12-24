@@ -5,6 +5,7 @@
 #include <linux/fb.h>
 #include <linux/input.h>
 #include <signal.h>
+#include <stdarg.h>
 #include <stdbool.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -22,8 +23,30 @@
 #define RETRO_ENVIRONMENT_GET_CAN_DUPE 3
 #define RETRO_ENVIRONMENT_GET_SYSTEM_DIRECTORY 9
 #define RETRO_ENVIRONMENT_SET_PIXEL_FORMAT 10
+#define RETRO_ENVIRONMENT_GET_VARIABLE 15
 #define RETRO_ENVIRONMENT_GET_VARIABLE_UPDATE 17
+#define RETRO_ENVIRONMENT_GET_LOG_INTERFACE 27
 #define RETRO_ENVIRONMENT_GET_SAVE_DIRECTORY 31
+#define RETRO_ENVIRONMENT_SET_SYSTEM_AV_INFO 32
+#define RETRO_ENVIRONMENT_SET_GEOMETRY 37
+
+typedef void (*retro_log_printf_t)(int level, const char *fmt, ...);
+typedef struct {
+    retro_log_printf_t log;
+} RetroLogCallback;
+
+typedef struct {
+    const char *library_name;
+    const char *library_version;
+    const char *valid_extensions;
+    bool need_fullpath;
+    bool block_extract;
+} RetroSystemInfo;
+
+typedef struct {
+    const char *key;
+    const char *value;
+} RetroVariable;
 
 #define RETRO_PIXEL_FORMAT_0RGB1555 0
 #define RETRO_PIXEL_FORMAT_XRGB8888 1
@@ -124,6 +147,8 @@ static uint32_t g_lut565[65536];
 static uint32_t g_lut1555[32768];
 
 static int g_pix_fmt = RETRO_PIXEL_FORMAT_0RGB1555;
+static float g_aspect = 0.0f;
+static int g_prev_dst_w = 0, g_prev_dst_h = 0;
 static int g_rp2_fd = -1;
 static uint8_t g_rp2_base[RP2_TOTAL_N];
 static int g_rp2_ready = 0;
@@ -134,7 +159,7 @@ static int16_t g_ev_joy[16];
 static int g_quit = 0;
 static int g_open_menu = 0;
 static int g_home_prev = 0;
-static int g_vol = 10;
+static int g_vol = 5;
 static double g_vol_osd_until = 0.0;
 static char g_toast_msg[48] = "";
 static double g_toast_until = 0.0;
@@ -306,7 +331,7 @@ static void save_vol_state(void) {
 static void load_vol_state(void) {
     FILE *f = fopen("/tmp/rp2_vol", "r");
     if (f) {
-        int v = 10;
+        int v = 5;
         if (fscanf(f, "%d", &v) == 1) {
             if (v < 0) v = 0;
             if (v > 15) v = 15;
@@ -451,6 +476,14 @@ static void stop_audio(void) {
     if (g_alsa_lib) { dlclose(g_alsa_lib); g_alsa_lib = NULL; }
 }
 
+static void log_cb(int level, const char *fmt, ...) {
+    if (!g_shot_mode && level < 3) return;
+    va_list ap;
+    va_start(ap, fmt);
+    vfprintf(stderr, fmt, ap);
+    va_end(ap);
+}
+
 static bool env_cb(unsigned cmd, void *data) {
     switch (cmd) {
         case RETRO_ENVIRONMENT_SET_PIXEL_FORMAT:
@@ -468,6 +501,44 @@ static bool env_cb(unsigned cmd, void *data) {
         case RETRO_ENVIRONMENT_GET_VARIABLE_UPDATE:
             *(bool *)data = false;
             return true;
+        case RETRO_ENVIRONMENT_GET_VARIABLE: {
+            RetroVariable *v = (RetroVariable *)data;
+            if (!v || !v->key) return false;
+            if (strcmp(v->key, "pcsx_rearmed_drc") == 0) { v->value = "enabled"; return true; }
+            if (strcmp(v->key, "pcsx_rearmed_frameskip_type") == 0) { v->value = "disabled"; return true; }
+            if (strcmp(v->key, "pcsx_rearmed_frameskip") == 0) { v->value = "0"; return true; }
+            if (strcmp(v->key, "pcsx_rearmed_bios") == 0) { v->value = "auto"; return true; }
+            if (strcmp(v->key, "pcsx_rearmed_show_bios_bootlogo") == 0) { v->value = "enabled"; return true; }
+            if (strcmp(v->key, "pcsx_rearmed_spu_reverb") == 0) { v->value = "enabled"; return true; }
+            if (strcmp(v->key, "pcsx_rearmed_spu_interpolation") == 0) { v->value = "simple"; return true; }
+            if (strcmp(v->key, "pcsx_rearmed_spu_thread") == 0) { v->value = "disabled"; return true; }
+            if (strcmp(v->key, "pcsx_rearmed_noxadecoding") == 0) { v->value = "enabled"; return true; }
+            if (strcmp(v->key, "pcsx_rearmed_nocdaudio") == 0) { v->value = "enabled"; return true; }
+            if (strcmp(v->key, "pcsx_rearmed_neon_interlace_enable") == 0) { v->value = "disabled"; return true; }
+            if (strcmp(v->key, "pcsx_rearmed_neon_enhancement_enable") == 0) { v->value = "disabled"; return true; }
+            if (strcmp(v->key, "pcsx_rearmed_duping_enable") == 0) { v->value = "enabled"; return true; }
+            return false;
+        }
+        case RETRO_ENVIRONMENT_GET_LOG_INTERFACE: {
+            RetroLogCallback *cb = (RetroLogCallback *)data;
+            if (cb) cb->log = log_cb;
+            return true;
+        }
+        case RETRO_ENVIRONMENT_SET_GEOMETRY: {
+            const RetroGameGeometry *geo = (const RetroGameGeometry *)data;
+            if (geo && geo->aspect_ratio > 0.5f) g_aspect = geo->aspect_ratio;
+            return true;
+        }
+        case RETRO_ENVIRONMENT_SET_SYSTEM_AV_INFO: {
+            const RetroSystemAvInfo *av = (const RetroSystemAvInfo *)data;
+            if (av && av->timing.sample_rate > 8000.0) {
+                g_in_rate = (int)av->timing.sample_rate;
+            }
+            if (av && av->geometry.aspect_ratio > 0.5f) {
+                g_aspect = av->geometry.aspect_ratio;
+            }
+            return true;
+        }
         default:
             return false;
     }
@@ -502,7 +573,7 @@ static int current_ff(void) {
 static void video_cb(const void *data, unsigned width, unsigned height, size_t pitch) {
     if (!data || width == 0 || height == 0) return;
     if (g_shot_mode) {
-        if (g_frame_no == g_shot_target) {
+        if (g_frame_no >= g_shot_target) {
             g_shot_w = (int)width;
             g_shot_h = (int)height;
             g_shot_rgba = malloc((size_t)width * (size_t)height * 4);
@@ -526,11 +597,22 @@ static void video_cb(const void *data, unsigned width, unsigned height, size_t p
     }
     if (g_skip_av || !g_fb_mem) return;
 
+    float ar = (g_aspect > 0.5f && g_aspect < 3.0f) ? g_aspect : ((float)width / (float)height);
+    if (ar >= 1.10f && ar <= 1.40f) ar = 4.0f / 3.0f;
     int dst_h = g_fb_h;
-    int dst_w = (int)((width * (unsigned)dst_h) / height);
+    int dst_w = (int)((float)dst_h * ar + 0.5f);
     if (dst_w > g_fb_w) {
         dst_w = g_fb_w;
-        dst_h = (int)((height * (unsigned)dst_w) / width);
+        dst_h = (int)((float)dst_w / ar + 0.5f);
+    }
+    if (dst_w > g_fb_w) dst_w = g_fb_w;
+    if (dst_h > g_fb_h) dst_h = g_fb_h;
+    if (dst_w != g_prev_dst_w || dst_h != g_prev_dst_h) {
+        size_t vis_off = (size_t)g_y_off * (size_t)g_line_len;
+        size_t vis_sz = (size_t)g_fb_h * (size_t)g_line_len;
+        memset(g_fb_mem + vis_off, 0, vis_sz);
+        g_prev_dst_w = dst_w;
+        g_prev_dst_h = dst_h;
     }
     int x0 = (g_fb_w - dst_w) / 2;
     int y0 = (g_fb_h - dst_h) / 2;
@@ -1043,6 +1125,8 @@ int main(int argc, char **argv) {
     void (*r_unload)(void) = dlsym(lib, "retro_unload_game");
     void (*r_run)(void) = dlsym(lib, "retro_run");
     void (*r_get_av)(RetroSystemAvInfo *) = dlsym(lib, "retro_get_system_av_info");
+    void (*r_get_si)(RetroSystemInfo *) = dlsym(lib, "retro_get_system_info");
+    void (*r_set_ctrl)(unsigned, unsigned) = dlsym(lib, "retro_set_controller_port_device");
     void *(*r_get_mem)(unsigned) = dlsym(lib, "retro_get_memory_data");
     size_t (*r_get_sz)(unsigned) = dlsym(lib, "retro_get_memory_size");
     size_t (*r_ser_sz)(void) = dlsym(lib, "retro_serialize_size");
@@ -1051,14 +1135,24 @@ int main(int argc, char **argv) {
 
     if (!r_init || !r_load || !r_run) return 2;
 
-    FILE *rf = fopen(rom_path, "rb");
-    if (!rf) return 3;
-    fseek(rf, 0, SEEK_END);
-    long rsz = ftell(rf);
-    fseek(rf, 0, SEEK_SET);
-    void *rdata = malloc((size_t)rsz);
-    if (!rdata || fread(rdata, 1, (size_t)rsz, rf) != (size_t)rsz) { fclose(rf); return 4; }
-    fclose(rf);
+    RetroSystemInfo si;
+    memset(&si, 0, sizeof(si));
+    if (r_get_si) r_get_si(&si);
+
+    void *rdata = NULL;
+    size_t rsz = 0;
+    if (!si.need_fullpath) {
+        FILE *rf = fopen(rom_path, "rb");
+        if (!rf) return 3;
+        fseek(rf, 0, SEEK_END);
+        long sz = ftell(rf);
+        fseek(rf, 0, SEEK_SET);
+        if (sz <= 0) { fclose(rf); return 4; }
+        rdata = malloc((size_t)sz);
+        if (!rdata || fread(rdata, 1, (size_t)sz, rf) != (size_t)sz) { fclose(rf); free(rdata); return 4; }
+        fclose(rf);
+        rsz = (size_t)sz;
+    }
 
     if (!g_shot_mode) {
         load_vol_state();
@@ -1074,8 +1168,12 @@ int main(int argc, char **argv) {
     r_set_istate(input_state_cb);
     r_init();
 
-    RetroGameInfo gi = { rom_path, rdata, (size_t)rsz, NULL };
+    RetroGameInfo gi = { rom_path, rdata, rsz, NULL };
     if (!r_load(&gi)) { free(rdata); return 5; }
+    if (r_set_ctrl) {
+        r_set_ctrl(0, RETRO_DEVICE_JOYPAD);
+        r_set_ctrl(1, RETRO_DEVICE_JOYPAD);
+    }
 
     char srm_path[256];
     char state_path[256];
@@ -1086,6 +1184,7 @@ int main(int argc, char **argv) {
     RetroSystemAvInfo av;
     memset(&av, 0, sizeof(av));
     if (r_get_av) r_get_av(&av);
+    if (av.geometry.aspect_ratio > 0.5f) g_aspect = av.geometry.aspect_ratio;
     double fps = (av.timing.fps > 20.0 && av.timing.fps < 120.0) ? av.timing.fps : 60.0;
     int rate = (av.timing.sample_rate > 8000.0) ? (int)av.timing.sample_rate : 48000;
     start_audio(rate);

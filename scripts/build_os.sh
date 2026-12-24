@@ -77,6 +77,7 @@ docker run --rm --platform=linux/arm/v7 \
              /work/build/staging/usr/lib/libretro \
              /work/build/staging/usr/share/alsa \
              /work/build/staging/usr/share/roms/nes \
+             /work/build/staging/usr/share/roms/snes \
              /work/build/staging/lib /work/build/staging/system/bin \
              /work/build/staging/system/etc /work/build/staging/etc/firmware \
              /work/build/staging/etc/udhcpc /work/build/staging/etc/ssl/certs \
@@ -154,7 +155,14 @@ EOF
     if [ -f /work/build/gpsp_libretro.so ]; then
       cp /work/build/gpsp_libretro.so /work/build/staging/usr/lib/libretro/gpsp_libretro.so
     fi
+    if [ -f /work/build/snes9x2005_libretro.so ]; then
+      cp /work/build/snes9x2005_libretro.so /work/build/staging/usr/lib/libretro/snes9x2005_libretro.so
+    fi
+    if [ -f /work/build/pcsx_rearmed_libretro.so ]; then
+      cp /work/build/pcsx_rearmed_libretro.so /work/build/staging/usr/lib/libretro/pcsx_rearmed_libretro.so
+    fi
     cp /work/os/usr/share/roms/nes/*.nes /work/build/staging/usr/share/roms/nes/ 2>/dev/null || true
+    cp /work/os/usr/share/roms/snes/*.smc /work/build/staging/usr/share/roms/snes/ 2>/dev/null || true
     cp /work/build/llama-cli /work/build/staging/usr/bin/llama-cli
     if [ -x /work/build/ffmpeg ]; then
       cp /work/build/ffmpeg /work/build/staging/usr/bin/ffmpeg
