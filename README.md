@@ -34,7 +34,7 @@ Drop your games onto the microSD card and jump straight into gameplay with no co
 ![Retro Games Gallery Selection](docs/media/games-gallery.gif)
 
 > [!NOTE]
-> **PocketOS includes zero ROMs, BIOS files, or copyrighted game assets.** The titles shown in this emulator preview are empty placeholder demos. Supply your own legally obtained game backups on the microSD card.
+> **PocketOS includes zero ROMs, BIOS files, or copyrighted game assets.** The games shown here come from a personal microSD card. Copy your own legal game backups onto your microSD card.
 
 - Play **NES, SNES, Game Boy Color, Game Boy Advance, and PlayStation 1** (including multi-disc games).
 - Browse games in a smooth cover-art gallery with automatic console cards when box art is absent.
