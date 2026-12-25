@@ -552,8 +552,59 @@ def main():
 
         save_gif(llm_frames, llm_durs, os.path.join(OUT_DIR, "local-llm.gif"), resize=(560, 420))
         save_gif(tour_frames, tour_durs, os.path.join(OUT_DIR, "pocketos-demo.gif"), resize=(520, 390))
+        build_showcase_boards()
     finally:
         q.close()
+
+
+def build_showcase_boards():
+    def load_font(sz):
+        for p in [
+            "/System/Library/Fonts/Supplemental/Arial Bold.ttf",
+            "/System/Library/Fonts/Helvetica.ttc",
+            "/System/Library/Fonts/Menlo.ttc",
+        ]:
+            if os.path.exists(p):
+                try:
+                    return ImageFont.truetype(p, sz)
+                except Exception:
+                    pass
+        return ImageFont.load_default()
+
+    def build_board(items, cols, cell_w, cell_h, out_path):
+        rows = (len(items) + cols - 1) // cols
+        pad, gap, hdr = 20, 18, 34
+        w = pad * 2 + cols * cell_w + (cols - 1) * gap
+        h = pad * 2 + rows * (cell_h + hdr) + (rows - 1) * gap
+        canvas = Image.new("RGB", (w, h), (10, 14, 12))
+        draw = ImageDraw.Draw(canvas)
+        font = load_font(17)
+        for idx, (label, fn) in enumerate(items):
+            r, c = idx // cols, idx % cols
+            x = pad + c * (cell_w + gap)
+            y = pad + r * (cell_h + hdr + gap)
+            im = Image.open(os.path.join(OUT_DIR, fn)).convert("RGB").resize((cell_w, cell_h), Image.Resampling.LANCZOS)
+            draw.rectangle([x - 2, y + hdr - 2, x + cell_w + 1, y + hdr + cell_h + 1], outline=(32, 92, 42), width=2)
+            draw.text((x + 2, y + 6), label, fill=(216, 255, 214), font=font)
+            canvas.paste(im, (x, y + hdr))
+        canvas.save(out_path, "PNG", optimize=True)
+        print(f"Saved PNG {out_path} ({os.path.getsize(out_path) / 1024.0:.1f} KB)")
+
+    build_board(
+        [("LOCAL AI CHAT (OFFLINE)", "ai-agents.png"), ("INSTANT MODEL SWITCHER", "models-picker.png")],
+        2, 540, 405, os.path.join(OUT_DIR, "ai-showcase.png"),
+    )
+    build_board(
+        [
+            ("NATIVE APPS GRID", "apps-grid.png"),
+            ("MUSIC + 6 LIVE VISUALIZERS", "music-visualizer.png"),
+            ("ILLUSTRATED 66-BOOK BIBLE", "bible-reader.png"),
+            ("ART WALL (100 MASTERPIECES)", "art-wall.png"),
+            ("ROOT LINUX TERMINAL", "terminal.png"),
+            ("INSTANT DARK & LIGHT THEMES", "system-light.png"),
+        ],
+        3, 400, 300, os.path.join(OUT_DIR, "apps-showcase.png"),
+    )
 
 
 if __name__ == "__main__":

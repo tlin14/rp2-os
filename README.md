@@ -23,9 +23,7 @@ Run real language models right in your pocket with zero cloud account and zero i
 - Type faster on a gamepad with local next-word predictions.
 - Pull live web facts automatically when Wi-Fi is connected.
 
-| Local AI Chat | Instant Model Switcher |
-| :---: | :---: |
-| ![AI Agents](docs/media/ai-agents.png) | ![Local Models](docs/media/models-picker.png) |
+![Local AI Chat and Model Switcher](docs/media/ai-showcase.png)
 
 ---
 
@@ -49,13 +47,7 @@ Drop your games onto the microSD card and jump straight into gameplay with no co
 
 PocketOS ships with 16 purpose-built native apps designed for gamepad controls and a 4:3 pocket screen.
 
-| 16 Native Apps | Music Player & 6 Live Visualizers |
-| :---: | :---: |
-| ![Apps Grid](docs/media/apps-grid.png) | ![Music Visualizer](docs/media/music-visualizer.png) |
-| **Illustrated 66-Book Offline Bible** | **Art Wall (100 Masterpieces)** |
-| ![Illustrated Bible](docs/media/bible-reader.png) | ![Art Wall](docs/media/art-wall.png) |
-| **Root Linux Terminal** | **Instant Dark & Light Themes** |
-| ![Root Terminal](docs/media/terminal.png) | ![Crisp Light Theme](docs/media/system-light.png) |
+![PocketOS 16 Native Apps Showcase](docs/media/apps-showcase.png)
 
 - **Google & Modern Web:** Search the web, read Discover news, view Knowledge Cards, and open live web pages.
 - **YouTube & Local Video:** Search and watch YouTube or browse your own movies in a cover gallery.
