@@ -23,12 +23,15 @@
 #define RETRO_ENVIRONMENT_GET_CAN_DUPE 3
 #define RETRO_ENVIRONMENT_GET_SYSTEM_DIRECTORY 9
 #define RETRO_ENVIRONMENT_SET_PIXEL_FORMAT 10
+#define RETRO_ENVIRONMENT_SET_DISK_CONTROL_INTERFACE 13
 #define RETRO_ENVIRONMENT_GET_VARIABLE 15
 #define RETRO_ENVIRONMENT_GET_VARIABLE_UPDATE 17
 #define RETRO_ENVIRONMENT_GET_LOG_INTERFACE 27
 #define RETRO_ENVIRONMENT_GET_SAVE_DIRECTORY 31
 #define RETRO_ENVIRONMENT_SET_SYSTEM_AV_INFO 32
 #define RETRO_ENVIRONMENT_SET_GEOMETRY 37
+#define RETRO_ENVIRONMENT_GET_DISK_CONTROL_INTERFACE_VERSION 57
+#define RETRO_ENVIRONMENT_SET_DISK_CONTROL_EXT_INTERFACE 58
 
 typedef void (*retro_log_printf_t)(int level, const char *fmt, ...);
 typedef struct {
@@ -78,6 +81,29 @@ typedef struct {
     size_t size;
     const char *meta;
 } RetroGameInfo;
+
+typedef struct {
+    bool (*set_eject_state)(bool ejected);
+    bool (*get_eject_state)(void);
+    unsigned (*get_image_index)(void);
+    bool (*set_image_index)(unsigned index);
+    unsigned (*get_num_images)(void);
+    bool (*replace_image_index)(unsigned index, const RetroGameInfo *info);
+    bool (*add_image_index)(void);
+} RetroDiskControl;
+
+typedef struct {
+    bool (*set_eject_state)(bool ejected);
+    bool (*get_eject_state)(void);
+    unsigned (*get_image_index)(void);
+    bool (*set_image_index)(unsigned index);
+    unsigned (*get_num_images)(void);
+    bool (*replace_image_index)(unsigned index, const RetroGameInfo *info);
+    bool (*add_image_index)(void);
+    bool (*set_initial_image)(unsigned index, const char *path);
+    bool (*get_image_path)(unsigned index, char *path, size_t len);
+    bool (*get_image_label)(unsigned index, char *label, size_t len);
+} RetroDiskControlExt;
 
 typedef struct {
     unsigned base_width;
@@ -193,6 +219,8 @@ static int g_shot_start_at = -1;
 static const char *g_shot_path = NULL;
 static uint8_t *g_shot_rgba = NULL;
 static int g_shot_w = 0, g_shot_h = 0;
+static RetroDiskControlExt g_disk;
+static int g_has_disk = 0;
 
 static double mono_now(void) {
     struct timespec ts;
@@ -503,6 +531,34 @@ static bool env_cb(unsigned cmd, void *data) {
     switch (cmd) {
         case RETRO_ENVIRONMENT_SET_PIXEL_FORMAT:
             g_pix_fmt = *(const int *)data;
+            return true;
+        case RETRO_ENVIRONMENT_GET_DISK_CONTROL_INTERFACE_VERSION:
+            if (data) *(unsigned *)data = 1;
+            return true;
+        case RETRO_ENVIRONMENT_SET_DISK_CONTROL_EXT_INTERFACE:
+            memset(&g_disk, 0, sizeof(g_disk));
+            if (data) {
+                memcpy(&g_disk, data, sizeof(g_disk));
+                g_has_disk = 1;
+            } else {
+                g_has_disk = 0;
+            }
+            return true;
+        case RETRO_ENVIRONMENT_SET_DISK_CONTROL_INTERFACE:
+            memset(&g_disk, 0, sizeof(g_disk));
+            if (data) {
+                const RetroDiskControl *dc = (const RetroDiskControl *)data;
+                g_disk.set_eject_state = dc->set_eject_state;
+                g_disk.get_eject_state = dc->get_eject_state;
+                g_disk.get_image_index = dc->get_image_index;
+                g_disk.set_image_index = dc->set_image_index;
+                g_disk.get_num_images = dc->get_num_images;
+                g_disk.replace_image_index = dc->replace_image_index;
+                g_disk.add_image_index = dc->add_image_index;
+                g_has_disk = 1;
+            } else {
+                g_has_disk = 0;
+            }
             return true;
         case RETRO_ENVIRONMENT_GET_SYSTEM_DIRECTORY:
             *(const char **)data = "/mnt/internal/roms";
@@ -1003,7 +1059,53 @@ static void wait_buttons_release(void) {
     }
 }
 
+static void build_disc_path(const char *rom_path, char *out, size_t out_sz) {
+    const char *base = strrchr(rom_path, '/');
+    base = base ? (base + 1) : rom_path;
+    snprintf(out, out_sz, "/mnt/internal/roms/saves/%s.disc", base);
+}
+
+static void save_active_disc(const char *disc_path) {
+    if (!g_has_disk || !g_disk.get_num_images || !g_disk.get_image_index) return;
+    unsigned n = g_disk.get_num_images();
+    if (n <= 1) return;
+    unsigned idx = g_disk.get_image_index();
+    char img_path[512] = "";
+    if (g_disk.get_image_path) g_disk.get_image_path(idx, img_path, sizeof(img_path));
+    mkdir("/mnt/internal/roms", 0755);
+    mkdir("/mnt/internal/roms/saves", 0755);
+    FILE *f = fopen(disc_path, "w");
+    if (!f) return;
+    fprintf(f, "%u\n%s\n", idx, img_path);
+    fclose(f);
+}
+
+static void load_initial_disc(const char *disc_path) {
+    if (!g_has_disk || !g_disk.set_initial_image) return;
+    FILE *f = fopen(disc_path, "r");
+    if (!f) return;
+    unsigned idx = 0;
+    char img_path[512] = "";
+    if (fscanf(f, "%u\n", &idx) == 1 && fgets(img_path, sizeof(img_path), f)) {
+        size_t len = strlen(img_path);
+        while (len > 0 && (img_path[len - 1] == '\n' || img_path[len - 1] == '\r')) img_path[--len] = '\0';
+        if (img_path[0]) g_disk.set_initial_image(idx, img_path);
+    }
+    fclose(f);
+}
+
+static int switch_disc_to(unsigned target, const char *disc_path) {
+    if (!g_has_disk || !g_disk.set_eject_state || !g_disk.set_image_index || !g_disk.get_num_images) return 0;
+    if (target >= g_disk.get_num_images()) return 0;
+    g_disk.set_eject_state(true);
+    bool ok = g_disk.set_image_index(target);
+    g_disk.set_eject_state(false);
+    if (ok) save_active_disc(disc_path);
+    return ok ? 1 : 0;
+}
+
 static int run_home_menu(const char *state_path,
+                         const char *disc_path,
                          size_t (*r_ser_sz)(void),
                          bool (*r_ser)(void *, size_t),
                          bool (*r_unser)(const void *, size_t)) {
@@ -1020,10 +1122,14 @@ static int run_home_menu(const char *state_path,
         snap[i + 2] = (uint8_t)(snap[i + 2] >> 1);
     }
 
-    const char *items[4] = { "Resume Game", "Save State", "Load State", "Exit Game" };
+    unsigned num_discs = (g_has_disk && g_disk.get_num_images) ? g_disk.get_num_images() : 0;
+    unsigned cur_disc = (num_discs > 1 && g_disk.get_image_index) ? g_disk.get_image_index() : 0;
+    unsigned next_disc = (num_discs > 1) ? ((cur_disc + 1) % num_discs) : 0;
+    int multi_disc = (num_discs > 1);
+    int item_cnt = multi_disc ? 5 : 4;
     int sel = 0;
     int has_state = (access(state_path, R_OK) == 0);
-    int prev_u = 0, prev_d = 0, prev_a = 0, prev_b = 0, prev_h = 1;
+    int prev_u = 0, prev_d = 0, prev_l = 0, prev_r = 0, prev_a = 0, prev_b = 0, prev_h = 1;
     int action = 0;
 
     wait_buttons_release();
@@ -1031,7 +1137,7 @@ static int run_home_menu(const char *state_path,
 
     while (1) {
         memcpy(g_fb_mem + vis_off, snap, vis_sz);
-        int cw = 264, ch = 248;
+        int cw = 296, ch = multi_disc ? 286 : 248;
         int cx = (g_fb_w - cw) / 2;
         int cy = (g_fb_h - ch) / 2;
         draw_rect(cx, cy, cw, ch, pack_rgb(18, 22, 31));
@@ -1041,11 +1147,26 @@ static int run_home_menu(const char *state_path,
         draw_rect(cx + cw - 2, cy, 2, ch, pack_rgb(66, 80, 108));
 
         draw_text(&FONT_MD, cx + 20, cy + 16, "GAME MENU", 238, 243, 250);
-        draw_text(&FONT_XS, cx + cw - 92, cy + 20, has_state ? "State Saved" : "No State",
-                  has_state ? 90 : 120, has_state ? 220 : 132, has_state ? 140 : 152);
+        char hdr_r[32];
+        if (multi_disc) snprintf(hdr_r, sizeof(hdr_r), "Disc %u / %u", cur_disc + 1, num_discs);
+        else snprintf(hdr_r, sizeof(hdr_r), "%s", has_state ? "State Saved" : "No State");
+        draw_text(&FONT_XS, cx + cw - 96, cy + 20, hdr_r,
+                  (multi_disc || has_state) ? 90 : 120,
+                  (multi_disc || has_state) ? 220 : 132,
+                  (multi_disc || has_state) ? 140 : 152);
         draw_rect(cx + 16, cy + 44, cw - 32, 1, pack_rgb(44, 54, 74));
 
-        for (int i = 0; i < 4; i++) {
+        char disc_lbl[48];
+        snprintf(disc_lbl, sizeof(disc_lbl), "Switch Disc (%u -> %u)", cur_disc + 1, next_disc + 1);
+        const char *items[5] = {
+            "Resume Game",
+            "Save State",
+            "Load State",
+            multi_disc ? disc_lbl : "Exit Game",
+            "Exit Game"
+        };
+
+        for (int i = 0; i < item_cnt; i++) {
             int ry = cy + 56 + i * 38;
             if (i == sel) {
                 draw_rect(cx + 16, ry, cw - 32, 32, pack_rgb(38, 52, 78));
@@ -1057,10 +1178,12 @@ static int run_home_menu(const char *state_path,
             }
         }
         draw_rect(cx + 16, cy + ch - 34, cw - 32, 1, pack_rgb(44, 54, 74));
-        draw_text(&FONT_XS, cx + 20, cy + ch - 24, "A: Select   B / HOME: Resume", 136, 148, 170);
+        draw_text(&FONT_XS, cx + 20, cy + ch - 24,
+                  multi_disc ? "A: Select   L/R: Disc   B: Resume" : "A: Select   B / HOME: Resume",
+                  136, 148, 170);
         present_fb();
 
-        int u = 0, d = 0, a = 0, b = 0, h = 0;
+        int u = 0, d = 0, l = 0, r = 0, a = 0, b = 0, h = 0;
         if (g_rp2_fd >= 0 && g_rp2_ready) {
             uint8_t cur[RP2_TOTAL_N];
             if (read(g_rp2_fd, cur, sizeof(cur)) == RP2_TOTAL_N) {
@@ -1069,12 +1192,17 @@ static int run_home_menu(const char *state_path,
                         int j = RP2_MAP[i].joy_id;
                         if (j == RETRO_DEVICE_ID_JOYPAD_UP) u = 1;
                         else if (j == RETRO_DEVICE_ID_JOYPAD_DOWN) d = 1;
+                        else if (j == RETRO_DEVICE_ID_JOYPAD_LEFT) l = 1;
+                        else if (j == RETRO_DEVICE_ID_JOYPAD_RIGHT) r = 1;
                         else if (j == RETRO_DEVICE_ID_JOYPAD_A) a = 1;
                         else if (j == RETRO_DEVICE_ID_JOYPAD_B) b = 1;
                         else if (j == SPECIAL_HOME) h = 1;
                     }
                 }
+                int ax = (int)cur[RP2_GPIO_N + 0] - (int)g_rp2_base[RP2_GPIO_N + 0];
                 int ay = (int)cur[RP2_GPIO_N + 1] - (int)g_rp2_base[RP2_GPIO_N + 1];
+                if (ax < -30) r = 1;
+                else if (ax > 30) l = 1;
                 if (ay < -30) d = 1;
                 else if (ay > 30) u = 1;
             }
@@ -1089,6 +1217,8 @@ static int run_home_menu(const char *state_path,
                         if (ev.code == KEY_HOME || ev.code == KEY_ESC || ev.code == KEY_H || ev.code == BTN_MODE) h = 1;
                         else if (ev.code == KEY_UP || ev.code == BTN_DPAD_UP) u = 1;
                         else if (ev.code == KEY_DOWN || ev.code == BTN_DPAD_DOWN) d = 1;
+                        else if (ev.code == KEY_LEFT || ev.code == BTN_DPAD_LEFT) l = 1;
+                        else if (ev.code == KEY_RIGHT || ev.code == BTN_DPAD_RIGHT) r = 1;
                         else if (ev.code == KEY_Z || ev.code == KEY_ENTER || ev.code == BTN_EAST) a = 1;
                         else if (ev.code == KEY_X || ev.code == BTN_SOUTH) b = 1;
                     }
@@ -1096,8 +1226,12 @@ static int run_home_menu(const char *state_path,
             }
         }
 
-        if (u && !prev_u) sel = (sel + 3) % 4;
-        if (d && !prev_d) sel = (sel + 1) % 4;
+        if (u && !prev_u) sel = (sel + item_cnt - 1) % item_cnt;
+        if (d && !prev_d) sel = (sel + 1) % item_cnt;
+        if (multi_disc && sel == 3) {
+            if (l && !prev_l) next_disc = (next_disc + num_discs - 1) % num_discs;
+            if (r && !prev_r) next_disc = (next_disc + 1) % num_discs;
+        }
         if ((b && !prev_b) || (h && !prev_h)) { action = 0; break; }
         if (a && !prev_a) {
             if (sel == 0) { action = 0; break; }
@@ -1109,8 +1243,15 @@ static int run_home_menu(const char *state_path,
                 break;
             } else if (sel == 2) {
                 int ok = do_load_state(state_path, r_unser);
+                if (ok && multi_disc) save_active_disc(disc_path);
                 snprintf(g_toast_msg, sizeof(g_toast_msg), "%s", ok ? "State Loaded" : "No Saved State");
                 g_toast_until = mono_now() + 1.5;
+                action = 0;
+                break;
+            } else if (multi_disc && sel == 3) {
+                int ok = switch_disc_to(next_disc, disc_path);
+                snprintf(g_toast_msg, sizeof(g_toast_msg), ok ? "Switched to Disc %u" : "Disc Switch Failed", next_disc + 1);
+                g_toast_until = mono_now() + 2.2;
                 action = 0;
                 break;
             } else {
@@ -1118,7 +1259,7 @@ static int run_home_menu(const char *state_path,
                 break;
             }
         }
-        prev_u = u; prev_d = d; prev_a = a; prev_b = b; prev_h = h;
+        prev_u = u; prev_d = d; prev_l = l; prev_r = r; prev_a = a; prev_b = b; prev_h = h;
         usleep(16000);
     }
 
@@ -1197,7 +1338,15 @@ int main(int argc, char **argv) {
     r_set_aud_b(audio_batch_cb);
     r_set_ipoll(input_poll_cb);
     r_set_istate(input_state_cb);
+    char srm_path[256];
+    char state_path[256];
+    char disc_path[256];
+    build_save_path(rom_path, srm_path, sizeof(srm_path));
+    build_state_path(rom_path, state_path, sizeof(state_path));
+    build_disc_path(rom_path, disc_path, sizeof(disc_path));
+
     r_init();
+    if (!g_shot_mode) load_initial_disc(disc_path);
 
     RetroGameInfo gi = { rom_path, rdata, rsz, NULL };
     if (!r_load(&gi)) { free(rdata); return 5; }
@@ -1206,10 +1355,6 @@ int main(int argc, char **argv) {
         r_set_ctrl(1, RETRO_DEVICE_JOYPAD);
     }
 
-    char srm_path[256];
-    char state_path[256];
-    build_save_path(rom_path, srm_path, sizeof(srm_path));
-    build_state_path(rom_path, state_path, sizeof(state_path));
     if (!g_shot_mode) load_sram(srm_path, r_get_mem, r_get_sz);
 
     RetroSystemAvInfo av;
@@ -1234,7 +1379,7 @@ int main(int argc, char **argv) {
         if (!g_shot_mode && g_open_menu) {
             g_open_menu = 0;
             if (g_alsa_pcm && g_snd_drop) g_snd_drop(g_alsa_pcm);
-            if (run_home_menu(state_path, r_ser_sz, r_ser, r_unser) == 1) {
+            if (run_home_menu(state_path, disc_path, r_ser_sz, r_ser, r_unser) == 1) {
                 g_quit = 1;
                 break;
             }
@@ -1266,7 +1411,10 @@ int main(int argc, char **argv) {
         free(g_shot_rgba);
     }
 
-    if (!g_shot_mode) save_sram(srm_path, r_get_mem, r_get_sz);
+    if (!g_shot_mode) {
+        save_sram(srm_path, r_get_mem, r_get_sz);
+        save_active_disc(disc_path);
+    }
     stop_audio();
     if (r_unload) r_unload();
     if (r_deinit) r_deinit();

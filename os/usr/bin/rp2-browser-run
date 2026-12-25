@@ -1,0 +1,79 @@
+#!/bin/sh
+URL="${1:-https://www.google.com}"
+IMG="/mnt/sd/rp2os/browser.ext4"
+MNT="/opt/browser"
+
+if [ ! -f "$IMG" ]; then
+  exit 2
+fi
+
+mkdir -p "$MNT" /dev/shm
+chmod 1777 /dev/shm 2>/dev/null || true
+if ! /bin/busybox mountpoint -q "$MNT" 2>/dev/null; then
+  /bin/busybox losetup /dev/loop1 "$IMG" 2>/dev/null || true
+  mount -t ext4 -o ro,noload /dev/loop1 "$MNT" 2>/dev/null || exit 3
+fi
+
+for d in dev proc sys tmp; do
+  if ! /bin/busybox mountpoint -q "$MNT/$d" 2>/dev/null; then
+    mount --bind "/$d" "$MNT/$d" 2>/dev/null || true
+  fi
+done
+mkdir -p /tmp/xvfb /tmp/browser_data /tmp/browser_cache /tmp/br_etc
+CACHE_KB=$(du -sk /tmp/browser_cache 2>/dev/null | awk '{print $1}')
+if [ "${CACHE_KB:-0}" -gt 49152 ]; then
+  rm -rf /tmp/browser_cache/* 2>/dev/null || true
+fi
+if [ -f /etc/resolv.conf ]; then
+  cp /etc/resolv.conf /tmp/br_etc/resolv.conf 2>/dev/null || true
+fi
+if [ -f /mnt/internal/browser/cookies.sqlite ] && [ ! -f /tmp/browser_data/cookies.sqlite ]; then
+  cp /mnt/internal/browser/cookies.sqlite /tmp/browser_data/cookies.sqlite 2>/dev/null || true
+fi
+if [ -x /usr/bin/rp2-browser ]; then
+  cp -pf /usr/bin/rp2-browser /tmp/rp2-browser 2>/dev/null || true
+  chmod 755 /tmp/rp2-browser 2>/dev/null || true
+fi
+
+/bin/busybox chroot "$MNT" /usr/bin/env -i \
+  PATH=/usr/bin:/bin \
+  HOME=/tmp \
+  DISPLAY=:1 \
+  GDK_BACKEND=x11 \
+  GDK_GL=disable \
+  WEBKIT_DISABLE_SANDBOX_THIS_IS_DANGEROUS=1 \
+  WEBKIT_DISABLE_COMPOSITING_MODE=1 \
+  WEBKIT_DISABLE_DMABUF_RENDERER=1 \
+  LIBGL_ALWAYS_SOFTWARE=1 \
+  GIO_USE_VFS=local \
+  GSETTINGS_BACKEND=memory \
+  /bin/sh -c '
+    rm -f /tmp/.X1-lock /tmp/.X11-unix/X1 /tmp/xvfb/Xvfb_screen0
+    mkdir -p /tmp/.X11-unix /tmp/xvfb
+    chmod 1777 /tmp/.X11-unix /tmp/xvfb
+    Xvfb :1 -screen 0 640x480x24 -fbdir /tmp/xvfb -nolisten tcp -ac >/tmp/xvfb.log 2>&1 &
+    XPID=$!
+    i=0
+    while [ "$i" -lt 80 ]; do
+      [ -f /tmp/xvfb/Xvfb_screen0 ] && [ -S /tmp/.X11-unix/X1 ] && break
+      usleep 25000 2>/dev/null || sleep 1
+      i=$((i + 1))
+    done
+    BIN=/usr/bin/rp2-browser
+    if [ -x /tmp/rp2-browser ] && [ /tmp/rp2-browser -nt "$BIN" ] 2>/dev/null; then
+      BIN=/tmp/rp2-browser
+    fi
+    "$BIN" "$1" /tmp/xvfb/Xvfb_screen0 >/tmp/rp2_browser.log 2>&1
+    RC=$?
+    kill $XPID 2>/dev/null || true
+    killall -9 WebKitWebProcess WebKitNetworkProcess 2>/dev/null || true
+    wait $XPID 2>/dev/null || true
+    exit $RC
+  ' sh "$URL"
+RC=$?
+
+if [ -f /tmp/browser_data/cookies.sqlite ] && [ -d /mnt/internal ]; then
+  mkdir -p /mnt/internal/browser 2>/dev/null || true
+  cp /tmp/browser_data/cookies.sqlite /mnt/internal/browser/cookies.sqlite 2>/dev/null || true
+fi
+exit $RC

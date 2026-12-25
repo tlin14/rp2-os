@@ -1,4 +1,5 @@
 #define _GNU_SOURCE
+#include <ctype.h>
 #include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
@@ -21,17 +22,27 @@
 #include <time.h>
 #include <unistd.h>
 
+#include "aladdin_screens.h"
 #include "app_icons.h"
+#include "arc3_screens.h"
 #include "art_catalog.h"
 #include "bible_illus.h"
 #include "bible_serif_font.h"
 #include "circus_screens.h"
 #include "contra_screens.h"
+#include "dbaa_screens.h"
 #include "emerald_screens.h"
+#include "firered_screens.h"
 #include "google_logo.h"
 #include "hd_font.h"
 #include "hd_icons.h"
 #include "kage_screens.h"
+#include "lom_screens.h"
+#include "mappy_screens.h"
+#include "mmx4_screens.h"
+#include "mpinball_screens.h"
+#include "pkpin_screens.h"
+#include "smb_screens.h"
 #include "smw_screens.h"
 #include "sotn_screens.h"
 #include "tetris_screens.h"
@@ -1215,6 +1226,11 @@ static void launch_retro_game(const char *core, const char *rom, int in_fds[MAX_
     drain_input_events(in_fds, in_cnt);
 }
 
+static void launch_retro_game_any(const char *core, const char *p1, const char *p2, int in_fds[MAX_EVENTS], int in_cnt) {
+    if (p1 && access(p1, R_OK) == 0) launch_retro_game(core, p1, in_fds, in_cnt);
+    else if (p2 && access(p2, R_OK) == 0) launch_retro_game(core, p2, in_fds, in_cnt);
+}
+
 static UiButton poll_retroid_gpio(void) {
     if (g_retroid_fd < 0) {
         if ((++g_rp2_retry_tick % 20) == 0 && access("/dev/retroid_input", R_OK) == 0) {
@@ -1546,7 +1562,8 @@ typedef enum {
 typedef enum {
     GITEM_NEWS = 0,
     GITEM_WIKI = 1,
-    GITEM_WEB = 2
+    GITEM_WEB = 2,
+    GITEM_GOOGLE = 3
 } GoogItemKind;
 
 typedef struct {
@@ -1560,7 +1577,7 @@ typedef struct {
     char source[56];
     char date[32];
     char snippet[220];
-    char target[256];
+    char target[512];
     char related[640];
 } GoogItem;
 
@@ -1575,6 +1592,8 @@ static GoogItem g_goog_feed[MAX_GOOG_ITEMS];
 static int g_goog_feed_cnt = 0;
 static int g_goog_feed_sel = -1;
 
+static GoogItem g_goog_web_res[MAX_GOOG_ITEMS];
+static int g_goog_web_cnt = 0;
 static GoogItem g_goog_wiki_res[MAX_GOOG_ITEMS];
 static int g_goog_wiki_cnt = 0;
 static GoogItem g_goog_news_res[MAX_GOOG_ITEMS];
@@ -1608,7 +1627,7 @@ static const char *GOOG_TOPIC_URLS[5] = {
     "https://news.google.com/rss/headlines/section/topic/SPORTS?hl=en-US&gl=US&ceid=US:en",
     "https://news.google.com/rss/headlines/section/topic/BUSINESS?hl=en-US&gl=US&ceid=US:en"
 };
-static const char *GOOG_TABS[3] = { "All", "News", "Wiki" };
+static const char *GOOG_TABS[4] = { "All", "Web", "News", "Wiki" };
 
 static void goog_url_encode(const char *src, char *dst, size_t dst_sz) {
     size_t di = 0;
@@ -1625,30 +1644,53 @@ static void goog_url_encode(const char *src, char *dst, size_t dst_sz) {
     dst[di] = '\0';
 }
 
-static char *goog_curl_fetch(const char *url, size_t max_bytes) {
-    char cmd[640];
-    snprintf(cmd, sizeof(cmd),
-             "/usr/bin/curl -fsSL --max-time 10 -A 'Mozilla/5.0 (Linux; Android 11; PocketOS)' '%s' 2>/dev/null", url);
-    FILE *fp = popen(cmd, "r");
+static const char *GOOG_MOBILE_UA =
+    "Mozilla/5.0 (iPhone; CPU iPhone OS 17_5 like Mac OS X) "
+    "AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.5 Mobile/15E148 Safari/604.1";
+
+static pid_t goog_curl_spawn(const char *url, const char *out_path) {
+    pid_t pid = fork();
+    if (pid == 0) {
+        int dn = open("/dev/null", O_WRONLY);
+        if (dn >= 0) {
+            dup2(dn, STDOUT_FILENO);
+            dup2(dn, STDERR_FILENO);
+            close(dn);
+        }
+        execl("/usr/bin/curl", "curl", "-fsSL", "--connect-timeout", "3", "--max-time", "5",
+              "-A", GOOG_MOBILE_UA, "-o", out_path, url, (char *)NULL);
+        _exit(127);
+    }
+    return pid;
+}
+
+static char *goog_read_tmp_file(const char *path, size_t max_bytes) {
+    FILE *f = fopen(path, "rb");
+    if (!f) return NULL;
     char *buf = malloc(max_bytes);
-    if (!fp || !buf) {
-        if (fp) pclose(fp);
-        free(buf);
+    if (!buf) {
+        fclose(f);
+        unlink(path);
         return NULL;
     }
-    size_t got = 0;
-    while (got + 1 < max_bytes) {
-        size_t n = fread(buf + got, 1, max_bytes - 1 - got, fp);
-        if (n == 0) break;
-        got += n;
-    }
+    size_t got = fread(buf, 1, max_bytes - 1, f);
     buf[got] = '\0';
-    pclose(fp);
+    fclose(f);
+    unlink(path);
     if (got == 0) {
         free(buf);
         return NULL;
     }
     return buf;
+}
+
+static char *goog_curl_fetch(const char *url, size_t max_bytes) {
+    const char *tmp = "/tmp/goog_fetch.tmp";
+    unlink(tmp);
+    pid_t pid = goog_curl_spawn(url, tmp);
+    if (pid < 0) return NULL;
+    waitpid(pid, NULL, 0);
+    return goog_read_tmp_file(tmp, max_bytes);
 }
 
 static void web_resolve_url(const char *base, const char *href, char *out, size_t out_sz) {
@@ -1808,18 +1850,26 @@ static int goog_parse_rss(const char *xml, GoogItem *out, int max_out) {
             goog_strip_and_decode(ts + 7, te, it->title, sizeof(it->title));
         }
 
+        const char *ls = strstr(is, "<link>");
+        const char *le = ls ? strstr(ls + 6, "</link>") : NULL;
+        if (ls && le && le < ie) {
+            goog_strip_and_decode(ls + 6, le, it->target, sizeof(it->target));
+        }
+
         const char *ss = strstr(is, "<source");
         const char *se = ss ? strstr(ss, "</source>") : NULL;
         if (ss && se && se < ie) {
-            const char *urlp = strstr(ss, "url=\"");
-            if (urlp && urlp < se) {
-                urlp += 5;
-                const char *urle = strchr(urlp, '"');
-                if (urle && urle < se) {
-                    size_t ulen = (size_t)(urle - urlp);
-                    if (ulen >= sizeof(it->target)) ulen = sizeof(it->target) - 1;
-                    memcpy(it->target, urlp, ulen);
-                    it->target[ulen] = '\0';
+            if (!it->target[0]) {
+                const char *urlp = strstr(ss, "url=\"");
+                if (urlp && urlp < se) {
+                    urlp += 5;
+                    const char *urle = strchr(urlp, '"');
+                    if (urle && urle < se) {
+                        size_t ulen = (size_t)(urle - urlp);
+                        if (ulen >= sizeof(it->target)) ulen = sizeof(it->target) - 1;
+                        memcpy(it->target, urlp, ulen);
+                        it->target[ulen] = '\0';
+                    }
                 }
             }
             const char *sgt = strchr(ss, '>');
@@ -1912,12 +1962,17 @@ static void goog_load_discover(Framebuffer *fb, int topic_idx) {
 static void goog_rebuild_results_tab(void) {
     g_goog_res_cnt = 0;
     if (g_goog_tab_idx == 0) {
-        int wi = 0, ni = 0;
-        while (g_goog_res_cnt < MAX_GOOG_ITEMS && (wi < g_goog_wiki_cnt || ni < g_goog_news_cnt)) {
+        int wb = 0, wi = 0, ni = 0;
+        while (g_goog_res_cnt < MAX_GOOG_ITEMS && (wb < g_goog_web_cnt || wi < g_goog_wiki_cnt || ni < g_goog_news_cnt)) {
+            if (wb < g_goog_web_cnt && g_goog_res_cnt < MAX_GOOG_ITEMS) g_goog_res[g_goog_res_cnt++] = g_goog_web_res[wb++];
             if (wi < g_goog_wiki_cnt && g_goog_res_cnt < MAX_GOOG_ITEMS) g_goog_res[g_goog_res_cnt++] = g_goog_wiki_res[wi++];
             if (ni < g_goog_news_cnt && g_goog_res_cnt < MAX_GOOG_ITEMS) g_goog_res[g_goog_res_cnt++] = g_goog_news_res[ni++];
         }
     } else if (g_goog_tab_idx == 1) {
+        for (int i = 0; i < g_goog_web_cnt && g_goog_res_cnt < MAX_GOOG_ITEMS; i++) {
+            g_goog_res[g_goog_res_cnt++] = g_goog_web_res[i];
+        }
+    } else if (g_goog_tab_idx == 2) {
         for (int i = 0; i < g_goog_news_cnt && g_goog_res_cnt < MAX_GOOG_ITEMS; i++) {
             g_goog_res[g_goog_res_cnt++] = g_goog_news_res[i];
         }
@@ -1926,7 +1981,8 @@ static void goog_rebuild_results_tab(void) {
             g_goog_res[g_goog_res_cnt++] = g_goog_wiki_res[i];
         }
     }
-    g_goog_res_sel = (g_goog_kp_valid && g_goog_tab_idx != 1) ? -1 : 0;
+    int show_kp = (g_goog_kp_valid && (g_goog_tab_idx == 0 || g_goog_tab_idx == 3));
+    g_goog_res_sel = show_kp ? -1 : 0;
 }
 
 static void web_parse_html(const char *html, const char *base_url) {
@@ -2082,7 +2138,33 @@ static void goog_open_news(const GoogItem *it) {
     }
 }
 
+static int launch_modern_browser(Framebuffer *fb, const char *url, int in_fds[MAX_EVENTS], int in_cnt) {
+    if (access("/usr/bin/rp2-browser-run", X_OK) != 0 || access("/mnt/sd/rp2os/browser.ext4", R_OK) != 0) {
+        return 0;
+    }
+    goog_draw_loading(fb, "Starting Modern Browser...", url);
+    boot_chime_stop();
+    stop_osk_llm_sug();
+    close_retroid_input();
+    int ok = 0;
+    pid_t pid = fork();
+    if (pid == 0) {
+        execl("/usr/bin/rp2-browser-run", "rp2-browser-run", url, (char *)NULL);
+        _exit(127);
+    }
+    if (pid > 0) {
+        int st = 0;
+        waitpid(pid, &st, 0);
+        if (WIFEXITED(st) && WEXITSTATUS(st) == 0) ok = 1;
+    }
+    usleep(120000);
+    open_retroid_input();
+    drain_input_events(in_fds, in_cnt);
+    return ok;
+}
+
 static void goog_launch_netsurf(Framebuffer *fb, const char *url, int in_fds[MAX_EVENTS], int in_cnt) {
+    if (launch_modern_browser(fb, url, in_fds, in_cnt)) return;
     if (access("/usr/bin/netsurf-fb", X_OK) != 0) {
         web_open_url(fb, url, 1);
         return;
@@ -2129,16 +2211,121 @@ static void goog_launch_netsurf(Framebuffer *fb, const char *url, int in_fds[MAX
     }
 }
 
-static void goog_open_wiki_browser(Framebuffer *fb, const char *title, int in_fds[MAX_EVENTS], int in_cnt) {
-    if (access("/usr/bin/netsurf-fb", X_OK) != 0) {
-        goog_open_wiki(fb, title);
-        return;
+static void goog_url_decode(const char *src, char *dst, size_t dst_sz) {
+    size_t di = 0;
+    for (size_t i = 0; src[i] && di + 1 < dst_sz; i++) {
+        if (src[i] == '%' && isxdigit((unsigned char)src[i + 1]) && isxdigit((unsigned char)src[i + 2])) {
+            char hx[3] = { src[i + 1], src[i + 2], '\0' };
+            dst[di++] = (char)strtol(hx, NULL, 16);
+            i += 2;
+        } else if (src[i] == '+') {
+            dst[di++] = ' ';
+        } else {
+            dst[di++] = src[i];
+        }
     }
+    dst[di] = '\0';
+}
+
+static void goog_extract_host(const char *url, char *out, size_t out_sz) {
+    const char *p = strstr(url, "://");
+    p = p ? (p + 3) : url;
+    if (strncmp(p, "www.", 4) == 0) p += 4;
+    size_t i = 0;
+    while (p[i] && p[i] != '/' && p[i] != '?' && i + 1 < out_sz) {
+        out[i] = p[i];
+        i++;
+    }
+    out[i] = '\0';
+}
+
+static int goog_parse_ddg_html(const char *html, GoogItem *out, int max_out) {
+    int cnt = 0;
+    const char *p = html;
+    while (cnt < max_out) {
+        const char *a = strstr(p, "result__a");
+        if (!a) break;
+        const char *hp = strstr(a, "href=\"");
+        const char *gt = strchr(a, '>');
+        const char *ae = gt ? strstr(gt + 1, "</a>") : NULL;
+        if (!hp || !gt || !ae || hp > gt) {
+            p = a + 9;
+            continue;
+        }
+        hp += 6;
+        const char *he = strchr(hp, '"');
+        if (!he || he > gt) {
+            p = ae + 4;
+            continue;
+        }
+        char raw_href[512];
+        size_t hlen = (size_t)(he - hp);
+        if (hlen >= sizeof(raw_href)) hlen = sizeof(raw_href) - 1;
+        memcpy(raw_href, hp, hlen);
+        raw_href[hlen] = '\0';
+
+        GoogItem *it = &out[cnt];
+        memset(it, 0, sizeof(*it));
+        it->kind = GITEM_WEB;
+
+        const char *uddg = strstr(raw_href, "uddg=");
+        if (uddg) {
+            uddg += 5;
+            char enc_u[512];
+            size_t ui = 0;
+            while (uddg[ui] && uddg[ui] != '&' && ui + 1 < sizeof(enc_u)) {
+                enc_u[ui] = uddg[ui];
+                ui++;
+            }
+            enc_u[ui] = '\0';
+            goog_url_decode(enc_u, it->target, sizeof(it->target));
+        } else if (strncmp(raw_href, "http://", 7) == 0 || strncmp(raw_href, "https://", 8) == 0) {
+            snprintf(it->target, sizeof(it->target), "%s", raw_href);
+        }
+
+        goog_strip_and_decode(gt + 1, ae, it->title, sizeof(it->title));
+        goog_extract_host(it->target, it->source, sizeof(it->source));
+
+        const char *next_a = strstr(ae + 4, "result__a");
+        const char *sn = strstr(ae + 4, "result__snippet");
+        if (sn && (!next_a || sn < next_a)) {
+            const char *sgt = strchr(sn, '>');
+            const char *se = sgt ? strstr(sgt + 1, "</") : NULL;
+            if (sgt && se && (!next_a || se < next_a)) {
+                goog_strip_and_decode(sgt + 1, se, it->snippet, sizeof(it->snippet));
+            }
+        }
+        if (!it->snippet[0]) snprintf(it->snippet, sizeof(it->snippet), "%.120s", it->target);
+        if (it->title[0] && (strncmp(it->target, "https://", 8) == 0 || strncmp(it->target, "http://", 7) == 0)) {
+            cnt++;
+        }
+        p = ae + 4;
+    }
+    return cnt;
+}
+
+static void goog_open_wiki_browser(Framebuffer *fb, const char *title, int in_fds[MAX_EVENTS], int in_cnt) {
     char enc[200], url[320];
     goog_url_encode(title, enc, sizeof(enc));
     for (size_t i = 0; enc[i]; i++) if (enc[i] == '+') enc[i] = '_';
     snprintf(url, sizeof(url), "https://en.m.wikipedia.org/wiki/%s", enc);
-    goog_launch_netsurf(fb, url, in_fds, in_cnt);
+    if (launch_modern_browser(fb, url, in_fds, in_cnt)) return;
+    if (access("/usr/bin/netsurf-fb", X_OK) == 0) {
+        goog_launch_netsurf(fb, url, in_fds, in_cnt);
+        return;
+    }
+    goog_open_wiki(fb, title);
+}
+
+static void goog_open_item_modern(Framebuffer *fb, const GoogItem *it, int in_fds[MAX_EVENTS], int in_cnt) {
+    if (!it) return;
+    if (it->kind == GITEM_WIKI) {
+        goog_open_wiki_browser(fb, it->target, in_fds, in_cnt);
+        return;
+    }
+    if (it->target[0] && launch_modern_browser(fb, it->target, in_fds, in_cnt)) return;
+    if (it->kind == GITEM_NEWS) goog_open_news(it);
+    else if (it->target[0]) goog_launch_netsurf(fb, it->target, in_fds, in_cnt);
 }
 
 static void goog_search(Framebuffer *fb, const char *input, int in_fds[MAX_EVENTS], int in_cnt) {
@@ -2156,6 +2343,7 @@ static void goog_search(Framebuffer *fb, const char *input, int in_fds[MAX_EVENT
     snprintf(g_goog_query, sizeof(g_goog_query), "%s", input);
     g_goog_view = GOOG_RESULTS;
     g_goog_tab_idx = 0;
+    g_goog_web_cnt = 0;
     g_goog_wiki_cnt = 0;
     g_goog_news_cnt = 0;
     g_goog_kp_valid = 0;
@@ -2165,23 +2353,53 @@ static void goog_search(Framebuffer *fb, const char *input, int in_fds[MAX_EVENT
 
     goog_draw_loading(fb, "Searching Google...", input);
 
-    char enc[200], url[384];
+    char enc[200], url_ddg[384], url_wiki[384], url_news[384], url[384];
     goog_url_encode(input, enc, sizeof(enc));
 
-    snprintf(url, sizeof(url),
-             "https://en.wikipedia.org/w/api.php?action=query&list=search&srsearch=%s&srlimit=8&format=json", enc);
-    char *wjson = goog_curl_fetch(url, 65536);
+    snprintf(url_ddg, sizeof(url_ddg), "https://html.duckduckgo.com/html/?q=%s", enc);
+    snprintf(url_wiki, sizeof(url_wiki),
+             "https://en.wikipedia.org/w/api.php?action=query&list=search&srsearch=%s&srlimit=6&format=json", enc);
+    snprintf(url_news, sizeof(url_news),
+             "https://news.google.com/rss/search?q=%s&hl=en-US&gl=US&ceid=US:en", enc);
+
+    unlink("/tmp/goog_s0");
+    unlink("/tmp/goog_s1");
+    unlink("/tmp/goog_s2");
+    pid_t p0 = goog_curl_spawn(url_ddg, "/tmp/goog_s0");
+    pid_t p1 = goog_curl_spawn(url_wiki, "/tmp/goog_s1");
+    pid_t p2 = goog_curl_spawn(url_news, "/tmp/goog_s2");
+    if (p0 > 0) waitpid(p0, NULL, 0);
+    if (p1 > 0) waitpid(p1, NULL, 0);
+    if (p2 > 0) waitpid(p2, NULL, 0);
+
+    char *dhtml = goog_read_tmp_file("/tmp/goog_s0", 131072);
+    if (dhtml) {
+        g_goog_web_cnt = goog_parse_ddg_html(dhtml, g_goog_web_res, 8);
+        free(dhtml);
+    }
+
+    if (g_goog_web_cnt < MAX_GOOG_ITEMS) {
+        GoogItem *gi = &g_goog_web_res[g_goog_web_cnt++];
+        memset(gi, 0, sizeof(*gi));
+        gi->kind = GITEM_GOOGLE;
+        snprintf(gi->title, sizeof(gi->title), "Google Search: %.96s", input);
+        snprintf(gi->source, sizeof(gi->source), "www.google.com");
+        snprintf(gi->snippet, sizeof(gi->snippet), "Open live mobile Google.com results page");
+        snprintf(gi->target, sizeof(gi->target), "https://www.google.com/search?q=%s", enc);
+    }
+
+    char *wjson = goog_read_tmp_file("/tmp/goog_s1", 65536);
     if (wjson) {
         const char *p = strstr(wjson, "\"search\":[");
         if (p) {
-            while (g_goog_wiki_cnt < 8) {
+            while (g_goog_wiki_cnt < 6) {
                 const char *tp = strstr(p, "\"title\":");
                 if (!tp) break;
                 GoogItem *it = &g_goog_wiki_res[g_goog_wiki_cnt];
                 memset(it, 0, sizeof(*it));
                 it->kind = GITEM_WIKI;
                 p = goog_json_read_str(tp + 8, it->title, sizeof(it->title), 1);
-                snprintf(it->source, sizeof(it->source), "en.wikipedia.org");
+                snprintf(it->source, sizeof(it->source), "en.m.wikipedia.org");
                 snprintf(it->target, sizeof(it->target), "%s", it->title);
                 const char *sp = strstr(p, "\"snippet\":");
                 const char *next_tp = strstr(p, "\"title\":");
@@ -2212,10 +2430,9 @@ static void goog_search(Framebuffer *fb, const char *input, int in_fds[MAX_EVENT
         }
     }
 
-    snprintf(url, sizeof(url), "https://news.google.com/rss/search?q=%s&hl=en-US&gl=US&ceid=US:en", enc);
-    char *nxml = goog_curl_fetch(url, 131072);
+    char *nxml = goog_read_tmp_file("/tmp/goog_s2", 131072);
     if (nxml) {
-        g_goog_news_cnt = goog_parse_rss(nxml, g_goog_news_res, 10);
+        g_goog_news_cnt = goog_parse_rss(nxml, g_goog_news_res, 8);
         free(nxml);
     }
 
@@ -4403,22 +4620,24 @@ int main(int argc, char **argv) {
                                        "Connect to Wi-Fi in System -> Wi-Fi, then press Y to load live Discover stories or X to search.", th->dim, 0);
                 }
             } else if (g_goog_view == GOOG_RESULTS) {
-                draw_app_chrome(&fb, "GOOGLE RESULTS", "U/D: Select   A: Open   B: Home   X: Search   L2/R2: Filter   HOME: Exit");
+                const uint8_t gpurple[3] = { 126, 94, 245 };
+                const uint8_t gred[3] = { 234, 67, 53 };
+                draw_app_chrome(&fb, "GOOGLE RESULTS", "U/D: Select   A: Open Web Page   B: Home   X: Search   L/R: Tab   HOME: Exit");
                 fb_fill_rrect(&fb, mx, 12, mw, 34, 17, th->card);
                 fb_draw_rrect(&fb, mx, 12, mw, 34, 17, gblue);
                 fb_blit_rgba(&fb, mx + 6, 15, GOOGLE_LOGO_28_W, GOOGLE_LOGO_28_H, GOOGLE_LOGO_28_RGBA);
                 fb_draw_hd_text(&fb, &FONT_SM, mx + 42, 21, mw - 130, g_goog_query, th->text);
                 fb_draw_hd_text(&fb, &FONT_XS, mx + mw - 78, 23, 68, "X: Edit", gblue);
 
-                for (int i = 0; i < 3; i++) {
-                    int tx = mx + i * 86;
+                for (int i = 0; i < 4; i++) {
+                    int tx = mx + i * 82;
                     int act = (i == g_goog_tab_idx);
-                    fb_draw_hd_text(&fb, &FONT_SM, tx + 10, 52, 72, GOOG_TABS[i], act ? gblue : th->dim);
-                    if (act) fb_fill_rrect(&fb, tx + 6, 72, 60, 3, 1, gblue);
+                    fb_draw_hd_text(&fb, &FONT_SM, tx + 10, 52, 68, GOOG_TABS[i], act ? gblue : th->dim);
+                    if (act) fb_fill_rrect(&fb, tx + 6, 72, 56, 3, 1, gblue);
                 }
                 fb_fill_rect_rgb(&fb, mx, 75, mw, 1, th->border);
 
-                int show_kp = (g_goog_kp_valid && g_goog_tab_idx != 1);
+                int show_kp = (g_goog_kp_valid && (g_goog_tab_idx == 0 || g_goog_tab_idx == 3));
                 int list_y = 84;
                 if (show_kp) {
                     int ksel = (g_goog_res_sel < 0);
@@ -4426,7 +4645,7 @@ int main(int argc, char **argv) {
                     fb_draw_rrect(&fb, mx, 84, mw, 108, 10, ksel ? gblue : th->border);
                     if (ksel) fb_fill_rrect(&fb, mx, 94, 4, 88, 2, gblue);
                     fb_draw_hd_text(&fb, &FONT_MD, mx + 14, 92, mw - 156, g_goog_kp_title, th->text);
-                    fb_draw_hd_text(&fb, &FONT_XS, mx + mw - 136, 96, 124, ksel ? "A: Full Article" : "Knowledge Card", gblue);
+                    fb_draw_hd_text(&fb, &FONT_XS, mx + mw - 136, 96, 124, ksel ? "A: Open Page" : "Knowledge Card", gblue);
                     fb_draw_hd_text(&fb, &FONT_XS, mx + 14, 116, mw - 28, g_goog_kp_sub, ggreen);
                     fb_draw_hd_wrapped(&fb, &FONT_XS, mx + 14, 134, mw - 28, 186, g_goog_kp_desc, th->dim, 0);
                     list_y = 200;
@@ -4444,10 +4663,13 @@ int main(int argc, char **argv) {
                         fb_fill_rrect(&fb, mx, cy, mw, rh, 8, sel ? th->card_hi : th->card);
                         fb_draw_rrect(&fb, mx, cy, mw, rh, 8, sel ? gblue : th->border);
                         if (sel) fb_fill_rrect(&fb, mx, cy + 8, 4, rh - 16, 2, gblue);
-                        const char *badge = (g_goog_res[idx].kind == GITEM_WIKI) ? "WIKI" : "NEWS";
-                        fb_fill_rrect(&fb, mx + 12, cy + 8, 42, 16, 4, (g_goog_res[idx].kind == GITEM_WIKI) ? gblue : ggreen);
+                        GoogItemKind k = g_goog_res[idx].kind;
+                        const char *badge = (k == GITEM_WIKI) ? "WIKI" : (k == GITEM_WEB) ? "WEB" : (k == GITEM_GOOGLE) ? "LIVE" : "NEWS";
+                        const uint8_t *bc = (k == GITEM_WIKI) ? gblue : (k == GITEM_WEB) ? gpurple : (k == GITEM_GOOGLE) ? gred : ggreen;
+                        fb_fill_rrect(&fb, mx + 12, cy + 8, 42, 16, 4, bc);
                         fb_draw_hd_text(&fb, &FONT_XS, mx + 17, cy + 9, 36, badge, th->bg);
-                        fb_draw_hd_text(&fb, &FONT_XS, mx + 60, cy + 9, mw - 140, g_goog_res[idx].source, th->dim);
+                        fb_draw_hd_text(&fb, &FONT_XS, mx + 60, cy + 9, mw - 148, g_goog_res[idx].source, th->dim);
+                        if (sel) fb_draw_hd_text(&fb, &FONT_XS, mx + mw - 74, cy + 9, 64, "A: Open", gblue);
                         fb_draw_hd_text(&fb, &FONT_SM, mx + 12, cy + 29, mw - 24, g_goog_res[idx].title, sel ? gblue : th->text);
                         fb_draw_hd_text(&fb, &FONT_XS, mx + 12, cy + 52, mw - 24, g_goog_res[idx].snippet, th->dim);
                     }
@@ -5311,20 +5533,20 @@ int main(int argc, char **argv) {
                         g_osk_r = 1; g_osk_c = 0;
                         sub = SUB_AI_OSK;
                     } else if (g_goog_feed_sel < g_goog_feed_cnt) {
-                        goog_open_news(&g_goog_feed[g_goog_feed_sel]);
+                        goog_open_item_modern(&fb, &g_goog_feed[g_goog_feed_sel], in_fds, in_cnt);
                     }
                 }
             } else if (g_goog_view == GOOG_RESULTS) {
-                int min_sel = (g_goog_kp_valid && g_goog_tab_idx != 1) ? -1 : 0;
+                int min_sel = (g_goog_kp_valid && (g_goog_tab_idx == 0 || g_goog_tab_idx == 3)) ? -1 : 0;
                 if (b == UI_UP) {
                     if (g_goog_res_sel > min_sel) g_goog_res_sel--;
                 } else if (b == UI_DOWN) {
                     if (g_goog_res_cnt > 0 && g_goog_res_sel < g_goog_res_cnt - 1) g_goog_res_sel++;
                 } else if (b == UI_LEFT || b == UI_L2) {
-                    g_goog_tab_idx = (g_goog_tab_idx + 2) % 3;
+                    g_goog_tab_idx = (g_goog_tab_idx + 3) % 4;
                     goog_rebuild_results_tab();
                 } else if (b == UI_RIGHT || b == UI_R2) {
-                    g_goog_tab_idx = (g_goog_tab_idx + 1) % 3;
+                    g_goog_tab_idx = (g_goog_tab_idx + 1) % 4;
                     goog_rebuild_results_tab();
                 } else if (b == UI_B) {
                     g_goog_view = GOOG_HOME;
@@ -5334,9 +5556,7 @@ int main(int argc, char **argv) {
                     if (g_goog_res_sel < 0 && g_goog_kp_valid) {
                         goog_open_wiki_browser(&fb, g_goog_kp_title, in_fds, in_cnt);
                     } else if (g_goog_res_sel >= 0 && g_goog_res_sel < g_goog_res_cnt) {
-                        GoogItem *it = &g_goog_res[g_goog_res_sel];
-                        if (it->kind == GITEM_WIKI) goog_open_wiki_browser(&fb, it->target, in_fds, in_cnt);
-                        else goog_open_news(it);
+                        goog_open_item_modern(&fb, &g_goog_res[g_goog_res_sel], in_fds, in_cnt);
                     }
                 }
             } else {
@@ -5467,7 +5687,27 @@ int main(int argc, char **argv) {
                 } else if (cursor == 5) {
                     launch_retro_game("/usr/lib/libretro/snes9x2005_libretro.so", "/usr/share/roms/snes/SuperMarioWorld.smc", in_fds, in_cnt);
                 } else if (cursor == 6) {
-                    launch_retro_game("/usr/lib/libretro/pcsx_rearmed_libretro.so", "/mnt/internal/roms/ps1/Castlevania - Symphony of the Night (USA).cue", in_fds, in_cnt);
+                    launch_retro_game_any("/usr/lib/libretro/pcsx_rearmed_libretro.so", "/mnt/internal/roms/ps1/Castlevania - Symphony of the Night (USA).cue", "/mnt/sd/roms/ps1/Castlevania - Symphony of the Night (USA).cue", in_fds, in_cnt);
+                } else if (cursor == 7) {
+                    launch_retro_game("/usr/lib/libretro/fceumm_libretro.so", "/usr/share/roms/nes/SuperMarioBros.nes", in_fds, in_cnt);
+                } else if (cursor == 8) {
+                    launch_retro_game("/usr/lib/libretro/fceumm_libretro.so", "/usr/share/roms/nes/Mappy.nes", in_fds, in_cnt);
+                } else if (cursor == 9) {
+                    launch_retro_game("/usr/lib/libretro/snes9x2005_libretro.so", "/usr/share/roms/snes/Aladdin.sfc", in_fds, in_cnt);
+                } else if (cursor == 10) {
+                    launch_retro_game("/usr/lib/libretro/gambatte_libretro.so", "/usr/share/roms/gbc/PokemonPinball.gbc", in_fds, in_cnt);
+                } else if (cursor == 11) {
+                    launch_retro_game_any("/usr/lib/libretro/gpsp_libretro.so", "/mnt/sd/roms/gba/PokemonFireRed.gba", "/mnt/internal/roms/gba/PokemonFireRed.gba", in_fds, in_cnt);
+                } else if (cursor == 12) {
+                    launch_retro_game_any("/usr/lib/libretro/gpsp_libretro.so", "/mnt/sd/roms/gba/MarioPinballLand.gba", "/mnt/internal/roms/gba/MarioPinballLand.gba", in_fds, in_cnt);
+                } else if (cursor == 13) {
+                    launch_retro_game_any("/usr/lib/libretro/gpsp_libretro.so", "/mnt/sd/roms/gba/DragonBallAdvancedAdventure.gba", "/mnt/internal/roms/gba/DragonBallAdvancedAdventure.gba", in_fds, in_cnt);
+                } else if (cursor == 14) {
+                    launch_retro_game_any("/usr/lib/libretro/pcsx_rearmed_libretro.so", "/mnt/sd/roms/ps1/Mega Man X4 (USA).cue", "/mnt/internal/roms/ps1/Mega Man X4 (USA).cue", in_fds, in_cnt);
+                } else if (cursor == 15) {
+                    launch_retro_game_any("/usr/lib/libretro/pcsx_rearmed_libretro.so", "/mnt/sd/roms/ps1/Legend of Mana (USA).cue", "/mnt/internal/roms/ps1/Legend of Mana (USA).cue", in_fds, in_cnt);
+                } else if (cursor == 16) {
+                    launch_retro_game_any("/usr/lib/libretro/pcsx_rearmed_libretro.so", "/mnt/sd/roms/ps1/Arc the Lad III (USA).m3u", "/mnt/internal/roms/ps1/Arc the Lad III (USA).m3u", in_fds, in_cnt);
                 }
             }
         } else if (rail == RAIL_APPS) {

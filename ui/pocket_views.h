@@ -15,7 +15,7 @@ typedef struct {
 
 #define METRO_APP_COUNT 15
 static const MetroApp METRO_APPS[METRO_APP_COUNT] = {
-    { "Google", "Search | News", "Native Google Search, live Discover stories, Knowledge Panels, and article reader.", "LIVE", {255,255,255}, {32,33,36}, 0, 1, NULL },
+    { "Google", "Search & Discover", "iPhone-style Google search, Discover feed & modern JS web pages.", "WEB", {255,255,255}, {32,33,36}, 0, 1, NULL },
     { "YouTube", "Search | 480p", "Search and play live YouTube videos over Wi-Fi directly to /dev/fb0.", "LIVE", {209,52,56}, {255,255,255}, 0, 2, NULL },
     { "Files", "eMMC | microSD", "Browse local ROMs, models, and config files on internal eMMC and microSD.", "LIVE", {217,119,6}, {255,255,255}, 0, 3, ICON_FILES },
     { "Game of Life", "44x28 | Sim", "Conway's Game of Life running natively on /dev/fb0 with Gosper Glider Gun.", "LIVE", {116,77,169}, {255,255,255}, 0, 3, ICON_LIFE },
@@ -32,16 +32,26 @@ static const MetroApp METRO_APPS[METRO_APP_COUNT] = {
     { "Terminal", "Shell | Root", "Interactive root Linux shell terminal to run commands and control the RP2.", "SH", {22,30,38}, {34,211,102}, 0, 4, ICON_METRO_TERMINAL }
 };
 
-#define GAME_COUNT 7
+#define GAME_COUNT 17
 static const char *GAME_NAMES[GAME_COUNT] = {
     "Tetris", "Contra", "Legend of Kage", "Circus Charlie",
-    "Pokemon Emerald", "Super Mario World", "Castlevania: SOTN"
+    "Pokemon Emerald", "Super Mario World", "Castlevania: SOTN",
+    "Super Mario Bros.", "Mappy", "Aladdin", "Pokemon Pinball",
+    "Pokemon FireRed", "Mario Pinball Land", "Dragon Ball: Adv. Adv.", "Mega Man X4",
+    "Legend of Mana", "Arc the Lad III"
 };
 static const char *GAME_TAGS[GAME_COUNT] = {
     "NES Puzzle | 60 FPS", "NES Action | 60 FPS", "NES Ninja | 60 FPS", "NES Arcade | 60 FPS",
-    "GBA RPG | 1x-8x FF", "SNES Platformer | 60 FPS", "PS1 Metroidvania | 60 FPS"
+    "GBA RPG | 1x-8x FF", "SNES Platformer | 60 FPS", "PS1 Metroidvania | 60 FPS",
+    "NES Platformer | 60 FPS", "NES Arcade | 60 FPS", "SNES Action | 60 FPS", "GBC Pinball | 60 FPS",
+    "GBA RPG | 1x-8x FF", "GBA Pinball | 1x-8x FF", "GBA Action | 1x-8x FF", "PS1 Action | 60 FPS",
+    "PS1 Action RPG | 60 FPS", "PS1 Tactical RPG | 2 Discs"
 };
-static const char *GAME_BADGES[GAME_COUNT] = { "NES", "NES", "NES", "NES", "GBA", "SNES", "PS1" };
+static const char *GAME_BADGES[GAME_COUNT] = {
+    "NES", "NES", "NES", "NES", "GBA", "SNES", "PS1",
+    "NES", "NES", "SNES", "GBC", "GBA", "GBA", "GBA", "PS1",
+    "PS1", "PS1"
+};
 static const char *GAME_DESCS[GAME_COUNT] = {
     "Tengen's classic NES Tetris. A/B: Rotate, R2/L2: Speed, HOME: Save/Load Menu.",
     "Konami's 1988 run-and-gun classic. B: Shoot, Y: Turbo, A: Jump, HOME: Menu.",
@@ -49,13 +59,27 @@ static const char *GAME_DESCS[GAME_COUNT] = {
     "Konami's 1986 circus arcade classic. Jump flaming rings and walk tightropes.",
     "Hoenn Pokemon RPG on GBA with auto saves and R2/L2 fast-forward (1x-8x).",
     "Nintendo's 1990 SNES masterpiece. B: Jump, Y: Run, A: Spin Jump, HOME: Menu.",
-    "Konami's 1997 PS1 gothic classic. ARMv7 dynarec + NEON GPU, HOME: Save/Load."
+    "Konami's 1997 PS1 gothic classic. ARMv7 dynarec + NEON GPU, HOME: Save/Load.",
+    "Nintendo's 1985 Mushroom Kingdom classic. A: Jump, B: Run/Fire, HOME: Menu.",
+    "Namco's 1984 arcade classic. Bounce on trampolines and recover stolen loot.",
+    "Capcom's 1993 SNES Disney platformer through Agrabah and the Cave of Wonders.",
+    "Game Boy Color Pokemon Pinball with Red & Blue tables. L/R: Flippers, A: Launch.",
+    "Kanto Pokemon RPG remake on GBA with auto saves and R2/L2 fast-forward (1x-8x).",
+    "Nintendo's GBA Mario Pinball adventure across Fun Fair, Frosty, and Bowser zones.",
+    "Dimps' classic GBA Dragon Ball beat-em-up following Kid Goku's adventures.",
+    "Capcom's 1997 PS1 action classic starring X and Zero with ARMv7 NEON dynarec.",
+    "Square's watercolor PS1 storybook RPG with Yoko Shimomura's orchestral score.",
+    "Working Designs' 2-disc PS1 tactical RPG. Press HOME to switch Disc 1/2 seamlessly."
 };
 
 #define GAME_BG_Y 44
 #define GAME_BG_H 404
 
-static uint32_t *g_game_bg_cache[GAME_COUNT] = { NULL, NULL, NULL, NULL, NULL, NULL, NULL };
+static uint32_t *g_game_bg_cache[GAME_COUNT] = {
+    NULL, NULL, NULL, NULL, NULL, NULL, NULL,
+    NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL,
+    NULL, NULL
+};
 static int g_game_bg_theme = -1;
 static int g_game_bg_flip = -1;
 
@@ -160,11 +184,17 @@ static void draw_games_carousel_frame(Framebuffer *fb, int center_idx, float off
     const Theme *th = &THEMES[g_theme_idx];
     const uint8_t *gshot1[GAME_COUNT] = {
         TETRIS_SHOT_1_RGBA, CONTRA_SHOT_1_RGBA, KAGE_SHOT_1_RGBA, CIRCUS_SHOT_1_RGBA,
-        EMERALD_SHOT_1_RGBA, SMW_SHOT_1_RGBA, SOTN_SHOT_1_RGBA
+        EMERALD_SHOT_1_RGBA, SMW_SHOT_1_RGBA, SOTN_SHOT_1_RGBA,
+        SMB_SHOT_1_RGBA, MAPPY_SHOT_1_RGBA, ALADDIN_SHOT_1_RGBA, PKPIN_SHOT_1_RGBA,
+        FIRERED_SHOT_1_RGBA, MPINBALL_SHOT_1_RGBA, DBAA_SHOT_1_RGBA, MMX4_SHOT_1_RGBA,
+        LOM_SHOT_1_RGBA, ARC3_SHOT_1_RGBA
     };
     const uint8_t *gshot2[GAME_COUNT] = {
         TETRIS_SHOT_2_RGBA, CONTRA_SHOT_2_RGBA, KAGE_SHOT_2_RGBA, CIRCUS_SHOT_2_RGBA,
-        EMERALD_SHOT_2_RGBA, SMW_SHOT_2_RGBA, SOTN_SHOT_2_RGBA
+        EMERALD_SHOT_2_RGBA, SMW_SHOT_2_RGBA, SOTN_SHOT_2_RGBA,
+        SMB_SHOT_2_RGBA, MAPPY_SHOT_2_RGBA, ALADDIN_SHOT_2_RGBA, PKPIN_SHOT_2_RGBA,
+        FIRERED_SHOT_2_RGBA, MPINBALL_SHOT_2_RGBA, DBAA_SHOT_2_RGBA, MMX4_SHOT_2_RGBA,
+        LOM_SHOT_2_RGBA, ARC3_SHOT_2_RGBA
     };
     const uint8_t *bg_src = g_game_shot_flip ? gshot2[center_idx] : gshot1[center_idx];
 
@@ -190,19 +220,19 @@ static void draw_games_carousel_frame(Framebuffer *fb, int center_idx, float off
         if (rel == 0 && fabsf(offset_cards) < 0.18f) {
             fb_draw_rrect(fb, cx - 1, cy - 1, cw + 2, ch + 2, 0, th->accent);
             char tag[24];
-            snprintf(tag, sizeof(tag), "0%d | %s", idx + 1, GAME_BADGES[idx]);
+            snprintf(tag, sizeof(tag), "%02d | %s", idx + 1, GAME_BADGES[idx]);
             fb_fill_rect_rgb(fb, cx + 8, cy + 8, 72, 20, th->bg);
             fb_draw_rrect(fb, cx + 8, cy + 8, 72, 20, 0, th->accent);
             fb_draw_hd_text(fb, &FONT_XS, cx + 14, hd_center_y(&FONT_XS, cy + 8, 20), 62, tag, th->accent);
         }
     }
 
-    int dot_total = GAME_COUNT * 24 + 18;
+    int dot_total = (GAME_COUNT - 1) * 20 + 28;
     int dx = (fb->width - dot_total) / 2;
     for (int i = 0; i < GAME_COUNT; i++) {
-        int dw = (i == center_idx) ? 34 : 16;
+        int dw = (i == center_idx) ? 28 : 14;
         fb_fill_rect_rgb(fb, dx, 278, dw, 3, (i == center_idx) ? th->accent : th->border);
-        dx += dw + 8;
+        dx += dw + 6;
     }
 
     int mx = 18, mw = fb->width - 36, my = 294, mh = 138;

@@ -80,6 +80,7 @@ docker run --rm --platform=linux/arm/v7 \
              /work/build/staging/usr/share/bible \
              /work/build/staging/usr/share/roms/nes \
              /work/build/staging/usr/share/roms/snes \
+             /work/build/staging/usr/share/roms/gbc \
              /work/build/staging/lib /work/build/staging/system/bin \
              /work/build/staging/system/etc /work/build/staging/etc/firmware \
              /work/build/staging/etc/udhcpc /work/build/staging/etc/ssl/certs \
@@ -90,7 +91,7 @@ docker run --rm --platform=linux/arm/v7 \
 
     cp /bin/busybox.static /work/build/staging/bin/busybox
     chmod 755 /work/build/staging/bin/busybox
-    for cmd in sh ash ls cat cp mv rm mkdir rmdir touch head tail wc uname id whoami hostname uptime date env printenv pwd printf echo sleep grep egrep fgrep sed awk cut sort uniq tr paste rev tac fold nl ps pgrep pkill pidof kill killall free top df du find xargs basename dirname readlink realpath stat dd tee expr seq md5sum sha256sum base64 diff tar gzip gunzip zcat unzip vi sync reboot poweroff dmesg chmod chown ln ip ifconfig route netstat arp udhcpc ping wget nslookup nc nproc lsof lsmod lsusb tree strings hexdump xxd clear time timeout watch true false test [ mknod mount umount mktemp which; do
+    for cmd in sh ash ls cat cp mv rm mkdir rmdir touch head tail wc uname id whoami hostname uptime date env printenv pwd printf echo sleep usleep grep egrep fgrep sed awk cut sort uniq tr paste rev tac fold nl ps pgrep pkill pidof kill killall free top df du find xargs basename dirname readlink realpath stat dd tee expr seq md5sum sha256sum base64 diff tar gzip gunzip zcat unzip vi sync reboot poweroff dmesg chmod chown ln ip ifconfig route netstat arp udhcpc ping wget nslookup nc nproc lsof lsmod lsusb tree strings hexdump xxd clear time timeout watch true false test [ mknod mount umount mountpoint losetup chroot mktemp which; do
       ln -sf busybox "/work/build/staging/bin/$cmd"
     done
     printf "#!/bin/sh\nexec /bin/sh \"\$@\"\n" > /work/build/staging/bin/bash
@@ -122,6 +123,12 @@ docker run --rm --platform=linux/arm/v7 \
     chmod 755 /work/build/staging/usr/bin/rp2-yt-play
     cp /work/os/usr/bin/rp2-audio /work/build/staging/usr/bin/rp2-audio
     chmod 755 /work/build/staging/usr/bin/rp2-audio
+    cp /work/os/usr/bin/rp2-browser-run /work/build/staging/usr/bin/rp2-browser-run
+    chmod 755 /work/build/staging/usr/bin/rp2-browser-run
+    if [ -x /work/build/rp2-browser ]; then
+      cp -p /work/build/rp2-browser /work/build/staging/usr/bin/rp2-browser
+      chmod 755 /work/build/staging/usr/bin/rp2-browser
+    fi
 
     # Build tiny setuid-root helper so adb shell (uid 2000) can write to /mnt/sd and reboot
     cat <<'EOF' > /tmp/rp2_su.c
@@ -165,8 +172,12 @@ EOF
     if [ -f /work/build/pcsx_rearmed_libretro.so ]; then
       cp /work/build/pcsx_rearmed_libretro.so /work/build/staging/usr/lib/libretro/pcsx_rearmed_libretro.so
     fi
+    if [ -f /work/build/gambatte_libretro.so ]; then
+      cp /work/build/gambatte_libretro.so /work/build/staging/usr/lib/libretro/gambatte_libretro.so
+    fi
     cp /work/os/usr/share/roms/nes/*.nes /work/build/staging/usr/share/roms/nes/ 2>/dev/null || true
-    cp /work/os/usr/share/roms/snes/*.smc /work/build/staging/usr/share/roms/snes/ 2>/dev/null || true
+    cp /work/os/usr/share/roms/snes/*.smc /work/os/usr/share/roms/snes/*.sfc /work/build/staging/usr/share/roms/snes/ 2>/dev/null || true
+    cp /work/os/usr/share/roms/gbc/*.gbc /work/build/staging/usr/share/roms/gbc/ 2>/dev/null || true
     cp /work/os/usr/share/art/*.jpg /work/build/staging/usr/share/art/ 2>/dev/null || true
     cp /work/os/usr/share/bible/bible.bin /work/build/staging/usr/share/bible/ 2>/dev/null || true
     mkdir -p /work/build/staging/usr/share/bible/illus

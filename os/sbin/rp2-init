@@ -17,12 +17,28 @@ fi
 if [ ! -e /dev/fb0 ] && [ -e /dev/graphics/fb0 ]; then
   ln -s /dev/graphics/fb0 /dev/fb0
 fi
+[ -c /dev/null ] || { rm -f /dev/null; mknod -m 666 /dev/null c 1 3; }
 [ -e /dev/ptmx ] || mknod -m 666 /dev/ptmx c 5 2
-chmod 666 /dev/ptmx /dev/null /dev/zero 2>/dev/null || true
+mkdir -p /dev/shm
+chmod 1777 /dev/shm 2>/dev/null || true
+chmod 666 /dev/ptmx /dev/null /dev/zero /dev/urandom /dev/random 2>/dev/null || true
 [ -e /dev/retroid_input ] || mknod -m 660 /dev/retroid_input c 241 0
 [ -e /dev/stpwmt ] || mknod -m 660 /dev/stpwmt c 190 0
 [ -e /dev/stpbt ] || mknod -m 666 /dev/stpbt c 192 0
 [ -e /dev/wmtWifi ] || mknod -m 660 /dev/wmtWifi c 153 0
+
+if [ -f /mnt/sd/rp2os/browser.ext4.new ]; then
+  mv -f /mnt/sd/rp2os/browser.ext4.new /mnt/sd/rp2os/browser.ext4 2>&1 || true
+fi
+
+if [ -f /mnt/sd/rp2os/browser.ext4 ]; then
+  mkdir -p /opt/browser /tmp/xvfb /tmp/browser_data /tmp/browser_cache /tmp/br_etc
+  /bin/busybox losetup /dev/loop1 /mnt/sd/rp2os/browser.ext4 2>&1 || true
+  mount -t ext4 -o ro,noload /dev/loop1 /opt/browser 2>&1 || true
+  for d in dev proc sys tmp; do
+    mount --bind "/$d" "/opt/browser/$d" 2>/dev/null || true
+  done
+fi
 
 if [ -d /sys/class/android_usb/android0 ] && [ -x /usr/bin/adbd ]; then
   mkdir -p /dev/usb-ffs /dev/usb-ffs/adb /dev/pts

@@ -47,6 +47,9 @@ typedef struct {
     int dirty_pan;
     int ptr_x;
     int ptr_y;
+    double ptr_fx;
+    double ptr_fy;
+    uint64_t last_poll_ms;
     int ptr_init;
     nsfb_event_t evq[32];
     int ev_head;
@@ -144,12 +147,21 @@ static enum nsfb_key_code_e rp2_gpio_to_key(int idx) {
     case 9:  return NSFB_KEY_PAGEDOWN;
     case 10: return NSFB_KEY_MINUS;
     case 11: return NSFB_KEY_EQUALS;
-    case 15: return NSFB_KEY_UP;
-    case 16: return NSFB_KEY_DOWN;
+    case 15: return NSFB_KEY_MOUSE_4;
+    case 16: return NSFB_KEY_MOUSE_5;
     case 17: return NSFB_KEY_LEFT;
     case 18: return NSFB_KEY_RIGHT;
     default: return NSFB_KEY_UNKNOWN;
     }
+}
+
+static double rp2_stick_vel(int d) {
+    int ad = (d < 0) ? -d : d;
+    if (ad <= 16) return 0.0;
+    double sgn = (d < 0) ? -1.0 : 1.0;
+    double t = (double)(ad - 16) / 84.0;
+    if (t > 1.0) t = 1.0;
+    return sgn * (130.0 + 470.0 * t + 600.0 * t * t);
 }
 
 static void rp2_poll_hardware(nsfb_t *nsfb, Rp2State *st) {
@@ -191,7 +203,7 @@ static void rp2_poll_hardware(nsfb_t *nsfb, Rp2State *st) {
             kev.type = NSFB_EVENT_KEY_DOWN;
             kev.value.keycode = kc;
             rp2_ev_push(st, kev);
-            st->hold_ms[i] = now + 220;
+            st->hold_ms[i] = now + ((i >= 15 && i <= 18) ? 45ULL : 220ULL);
         } else if (!pressed && st->prev[i]) {
             nsfb_event_t kev;
             kev.type = NSFB_EVENT_KEY_UP;
@@ -203,26 +215,33 @@ static void rp2_poll_hardware(nsfb_t *nsfb, Rp2State *st) {
             kev.type = NSFB_EVENT_KEY_DOWN;
             kev.value.keycode = kc;
             rp2_ev_push(st, kev);
-            st->hold_ms[i] = now + 65;
+            st->hold_ms[i] = now + ((i >= 15 && i <= 18) ? 45ULL : 65ULL);
         }
         st->prev[i] = pressed;
     }
 
+    double dt = (st->last_poll_ms > 0 && now > st->last_poll_ms)
+                ? ((double)(now - st->last_poll_ms) / 1000.0) : 0.016;
+    if (dt < 0.008) dt = 0.008;
+    if (dt > 0.080) dt = 0.080;
+    st->last_poll_ms = now;
+
     if (n >= RP2_TOTAL_N) {
         int bx = st->base[19] ? (int)st->base[19] : 128;
         int by = st->base[20] ? (int)st->base[20] : 128;
-        int dx = (int)raw[19] - bx;
-        int dy = (int)raw[20] - by;
-        int mx = 0, my = 0;
-        if (dx > 22 || dx < -22) mx = dx / 12;
-        if (dy > 22 || dy < -22) my = dy / 12;
-        if (mx != 0 || my != 0) {
-            int nx = st->ptr_x + mx;
-            int ny = st->ptr_y + my;
-            if (nx < 0) nx = 0;
-            if (ny < 0) ny = 0;
-            if (nx >= nsfb->width) nx = nsfb->width - 1;
-            if (ny >= nsfb->height) ny = nsfb->height - 1;
+        int dx = bx - (int)raw[19];
+        int dy = by - (int)raw[20];
+        double vx = rp2_stick_vel(dx);
+        double vy = rp2_stick_vel(dy);
+        if (vx != 0.0 || vy != 0.0) {
+            st->ptr_fx += vx * dt;
+            st->ptr_fy += vy * dt;
+            if (st->ptr_fx < 0.0) st->ptr_fx = 0.0;
+            if (st->ptr_fy < 0.0) st->ptr_fy = 0.0;
+            if (st->ptr_fx > (double)(nsfb->width - 1)) st->ptr_fx = (double)(nsfb->width - 1);
+            if (st->ptr_fy > (double)(nsfb->height - 1)) st->ptr_fy = (double)(nsfb->height - 1);
+            int nx = (int)(st->ptr_fx + 0.5);
+            int ny = (int)(st->ptr_fy + 0.5);
             if (nx != st->ptr_x || ny != st->ptr_y) {
                 st->ptr_x = nx;
                 st->ptr_y = ny;
@@ -298,6 +317,8 @@ static int linux_initialise(nsfb_t *nsfb) {
 
     st->ptr_x = nsfb->width / 2;
     st->ptr_y = nsfb->height / 2;
+    st->ptr_fx = (double)st->ptr_x;
+    st->ptr_fy = (double)st->ptr_y;
     st->rp2_fd = -1;
     rp2_input_open(st);
     nsfb->surface_priv = st;
