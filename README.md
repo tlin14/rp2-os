@@ -23,8 +23,6 @@ Run real language models right in your pocket with zero cloud account and zero i
 - Type faster on a gamepad with local next-word predictions.
 - Pull live web facts automatically when Wi-Fi is connected.
 
-![Local AI Chat and Model Switcher](docs/media/ai-showcase.png)
-
 ---
 
 ## Five Classic Consoles. Zero Clutter.
