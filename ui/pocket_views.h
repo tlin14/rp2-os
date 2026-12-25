@@ -73,6 +73,10 @@ typedef struct {
     int cover_w;
     int cover_h;
     int cover_tried;
+    uint8_t *bg_rgba;
+    int bg_w;
+    int bg_h;
+    int bg_tried;
 } GameItem;
 
 static GameItem g_games[MAX_GAMES];
@@ -237,6 +241,10 @@ static void games_scan_all(void) {
             stbi_image_free(g_games[i].cover_rgba);
             g_games[i].cover_rgba = NULL;
         }
+        if (g_games[i].bg_rgba) {
+            stbi_image_free(g_games[i].bg_rgba);
+            g_games[i].bg_rgba = NULL;
+        }
     }
     invalidate_game_bg_cache();
     g_game_count = 0;
@@ -277,17 +285,25 @@ static void games_scan_all(void) {
     g_games_scanned = 1;
 }
 
-static int try_load_cover_path(GameItem *g, const char *path) {
+static int try_load_rgba_path(uint8_t **out_rgba, int *out_w, int *out_h, const char *path) {
     int w = 0, h = 0, comp = 0;
     unsigned char *pix = stbi_load(path, &w, &h, &comp, 4);
     if (pix && w > 0 && h > 0) {
-        g->cover_rgba = pix;
-        g->cover_w = w;
-        g->cover_h = h;
+        *out_rgba = pix;
+        *out_w = w;
+        *out_h = h;
         return 1;
     }
     if (pix) stbi_image_free(pix);
     return 0;
+}
+
+static int try_load_cover_path(GameItem *g, const char *path) {
+    return try_load_rgba_path(&g->cover_rgba, &g->cover_w, &g->cover_h, path);
+}
+
+static int try_load_screen_path(GameItem *g, const char *path) {
+    return try_load_rgba_path(&g->bg_rgba, &g->bg_w, &g->bg_h, path);
 }
 
 static void build_alnum_slug(const char *src, char *out, size_t out_sz) {
@@ -415,28 +431,83 @@ static void ensure_game_cover_loaded(int idx) {
     }
 }
 
+static void ensure_game_screen_loaded(int idx) {
+    if (idx < 0 || idx >= g_game_count) return;
+    GameItem *g = &g_games[idx];
+    if (g->bg_tried) return;
+    g->bg_tried = 1;
+
+    const char *exts[2] = { ".jpg", ".png" };
+    char slug[96];
+    build_alnum_slug(g->stem, slug, sizeof(slug));
+
+    const char *dirs[3] = { "/mnt/sd/Games/Screens", "/mnt/sd/roms/screens", "/mnt/internal/roms/screens" };
+    const char *names[3] = { g->stem, g->title, slug };
+    for (int d = 0; d < 3; d++) {
+        for (int n = 0; n < 3; n++) {
+            if (!names[n][0]) continue;
+            for (int e = 0; e < 2; e++) {
+                char path[300];
+                snprintf(path, sizeof(path), "%s/%s%s", dirs[d], names[n], exts[e]);
+                if (try_load_screen_path(g, path)) return;
+            }
+        }
+    }
+
+    for (int d = 0; d < 3; d++) {
+        DIR *cd = opendir(dirs[d]);
+        if (!cd) continue;
+        struct dirent *de;
+        while ((de = readdir(cd)) != NULL) {
+            if (de->d_name[0] == '.') continue;
+            if (!has_ext_ci(de->d_name, ".jpg") && !has_ext_ci(de->d_name, ".png")) continue;
+            char cstem[96], cslug[96];
+            const char *cdot = strrchr(de->d_name, '.');
+            size_t cl = cdot ? (size_t)(cdot - de->d_name) : strlen(de->d_name);
+            if (cl >= sizeof(cstem)) cl = sizeof(cstem) - 1;
+            memcpy(cstem, de->d_name, cl);
+            cstem[cl] = '\0';
+            build_alnum_slug(cstem, cslug, sizeof(cslug));
+            if (cover_slug_matches(g, cslug)) {
+                char path[300];
+                snprintf(path, sizeof(path), "%s/%s", dirs[d], de->d_name);
+                if (try_load_screen_path(g, path)) {
+                    closedir(cd);
+                    return;
+                }
+            }
+        }
+        closedir(cd);
+    }
+}
+
 static void ensure_game_bg_cached(const Framebuffer *fb, int idx) {
     if (g_game_bg_theme != g_theme_idx || g_game_bg_idx != idx) {
         invalidate_game_bg_cache();
     }
     if (g_game_bg_cache) return;
+    ensure_game_screen_loaded(idx);
     uint32_t *buf = malloc((size_t)fb->width * (size_t)GAME_BG_H * sizeof(uint32_t));
     if (!buf) return;
     const Theme *th = &THEMES[g_theme_idx];
     const GameItem *g = &g_games[idx];
 
-    if (g->cover_rgba && g->cover_w > 0 && g->cover_h > 0) {
-        uint32_t sa = (g_theme_idx == 1) ? 204u : 196u;
+    const uint8_t *src_rgba = (g->bg_rgba && g->bg_w > 0 && g->bg_h > 0) ? g->bg_rgba : g->cover_rgba;
+    int src_w = (g->bg_rgba && g->bg_w > 0 && g->bg_h > 0) ? g->bg_w : g->cover_w;
+    int src_h = (g->bg_rgba && g->bg_w > 0 && g->bg_h > 0) ? g->bg_h : g->cover_h;
+
+    if (src_rgba && src_w > 0 && src_h > 0) {
+        uint32_t sa = (g_theme_idx == 1) ? 196u : 182u;
         uint32_t inv = 256u - sa;
         uint32_t bg_r = (uint32_t)th->bg[0] * sa;
         uint32_t bg_g = (uint32_t)th->bg[1] * sa;
         uint32_t bg_b = (uint32_t)th->bg[2] * sa;
         for (int y = 0; y < GAME_BG_H; y++) {
-            int sy = (y * g->cover_h) / GAME_BG_H;
-            const uint8_t *srow = g->cover_rgba + (size_t)sy * (size_t)g->cover_w * 4;
+            int sy = (y * src_h) / GAME_BG_H;
+            const uint8_t *srow = src_rgba + (size_t)sy * (size_t)src_w * 4;
             uint32_t *drow = buf + (size_t)y * (size_t)fb->width;
             for (int x = 0; x < fb->width; x++) {
-                int sx = (x * g->cover_w) / fb->width;
+                int sx = (x * src_w) / fb->width;
                 const uint8_t *px = srow + (size_t)sx * 4;
                 uint8_t r = (uint8_t)((bg_r + (uint32_t)px[0] * inv) >> 8);
                 uint8_t g2 = (uint8_t)((bg_g + (uint32_t)px[1] * inv) >> 8);

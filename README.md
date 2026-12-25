@@ -74,6 +74,7 @@ PocketOS creates a clean top-level folder structure on your microSD card automat
 │   ├── PS1/      PlayStation 1 images (.cue + .bin, .m3u, .chd, .pbp, .iso)
 │   ├── BIOS/     Optional console BIOS files
 │   ├── Covers/   Optional box art matching the ROM name (.jpg, .png)
+│   ├── Screens/  Optional gameplay backdrop matching the ROM name (.jpg, .png)
 │   ├── Saves/    Automatic in-game saves
 │   └── States/   Automatic save states
 ├── Videos/       Drop videos (.mp4, .mkv, .avi, .mov)

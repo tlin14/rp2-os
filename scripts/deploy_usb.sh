@@ -15,5 +15,5 @@ if [ "${1:-}" != "" ] && [ -f "$1" ]; then
   "$ROOT_DIR/scripts/push_sd.sh" "$1" "Models/$(basename "$1")"
 fi
 
-adb exec-out "/usr/bin/rp2-su sync && touch /tmp/.rp2_reboot"
+adb exec-out "/usr/bin/rp2-su sh -c 'sync && sleep 2 && sync && touch /tmp/.rp2_reboot'"
 echo "Deploy complete. PocketOS will reboot and apply the update."

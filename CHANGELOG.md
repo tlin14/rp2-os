@@ -6,7 +6,7 @@ All notable changes to PocketOS for the Retroid Pocket 2 (2020) appear in this f
 
 ### Added
 - **Clean drag-and-drop microSD card layout:** PocketOS creates top-level `Models/`, `Games/`, `Videos/`, `Music/`, `Photos/`, and `rp2os/` folders automatically on boot in [os/sbin/rp2-init](os/sbin/rp2-init). Users drop files into these folders and start using them immediately.
-- **Dynamic ROM library scanner:** Replaced the hardcoded 17-game list in [ui/pocket_views.h](ui/pocket_views.h) and [ui/pocket_ui.c](ui/pocket_ui.c) with a dynamic scanner for `NES`, `SNES`, `GBC`, `GBA`, and `PS1` ROMs. Added `.m3u` multi-disc deduplication, automatic box-art lookup from `Games/Covers/` or sidecar images, console-styled cover cards, and live rescan (`Y`).
+- **Dynamic ROM library scanner:** Replaced the hardcoded 17-game list in [ui/pocket_views.h](ui/pocket_views.h) and [ui/pocket_ui.c](ui/pocket_ui.c) with a dynamic scanner for `NES`, `SNES`, `GBC`, `GBA`, and `PS1` ROMs. Added `.m3u` multi-disc deduplication, cover lookup from `Games/Covers/` or sidecar files, gameplay backdrops from `Games/Screens/`, fallback cards, and live rescan (`Y`).
 - **Portable microSD saves and BIOS lookup:** Updated [engine/rp2_retro.c](engine/rp2_retro.c) to load BIOS files from `Games/BIOS/`. PocketOS now saves battery RAM and states to `Games/Saves/` and `Games/States/` while keeping legacy eMMC compatibility.
 - **Guided install and SD preparation scripts:** Added [scripts/prepare_sd.sh](scripts/prepare_sd.sh), [scripts/install_pocketos.sh](scripts/install_pocketos.sh) (with stock Android 6 `--restore`), [scripts/build_all.sh](scripts/build_all.sh), and [scripts/capture_demo_media.py](scripts/capture_demo_media.py).
 - **Open-source documentation and media:** Added [LICENSE](LICENSE) (MIT), [CONTRIBUTING.md](CONTRIBUTING.md), [docs/INSTALLATION_GUIDE.md](docs/INSTALLATION_GUIDE.md), [docs/TECH_SPECS.md](docs/TECH_SPECS.md), and QEMU emulator screenshots and GIFs. Rewrote [README.md](README.md) and [CHANGELOG.md](CHANGELOG.md) in ASD-STE100 style.
@@ -16,6 +16,7 @@ All notable changes to PocketOS for the Retroid Pocket 2 (2020) appear in this f
 - **Expanded audio and video codec support:** Updated [scripts/build_ffmpeg.sh](scripts/build_ffmpeg.sh) to enable MP3, FLAC, OGG, WAV, AVI, MPEG4, and HEVC decoding. Dropped music and video files now play immediately.
 - **Model and media discovery:** Updated model, video, music, photo, and file scanners to check top-level `Models/`, `Videos/`, `Music/`, and `Photos/` folders first. Legacy paths remain supported.
 - **Portable build scripts:** Removed personal host paths from [scripts/verify_os_on_mac.sh](scripts/verify_os_on_mac.sh) and [scripts/gen_ui_assets.py](scripts/gen_ui_assets.py), and generalized [scripts/fetch_game_covers.py](scripts/fetch_game_covers.py).
+- **Verified USB microSD transfers:** Updated [scripts/push_sd.sh](scripts/push_sd.sh) and [scripts/deploy_usb.sh](scripts/deploy_usb.sh) to copy safely onto FAT32, verify remote byte counts, and flush writes before reboot.
 
 ### Removed
 - Removed 17 hardcoded commercial game screenshot headers (`ui/*_screens.h`) to keep the open-source repository free of proprietary game assets and reduce `pocket-ui` binary size.

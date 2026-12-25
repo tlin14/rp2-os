@@ -17,7 +17,7 @@ fi
 if [ -d /mnt/sd ]; then
   mkdir -p /mnt/sd/Models \
            /mnt/sd/Games/NES /mnt/sd/Games/SNES /mnt/sd/Games/GBC /mnt/sd/Games/GBA /mnt/sd/Games/PS1 \
-           /mnt/sd/Games/BIOS /mnt/sd/Games/Covers /mnt/sd/Games/Saves /mnt/sd/Games/States \
+           /mnt/sd/Games/BIOS /mnt/sd/Games/Covers /mnt/sd/Games/Screens /mnt/sd/Games/Saves /mnt/sd/Games/States \
            /mnt/sd/Videos /mnt/sd/Music /mnt/sd/Photos /mnt/sd/rp2os 2>/dev/null || true
 fi
 

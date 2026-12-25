@@ -172,6 +172,7 @@ The entire PocketOS shell compiles into a single static ARMv7 C binary (`/usr/bi
 | Game ROMs | `/mnt/sd/Games/{NES,SNES,GBC,GBA,PS1}/`, `/mnt/sd/Games/` | `/mnt/sd/roms/`, `/mnt/internal/roms/`, `/usr/share/roms/` |
 | Console BIOS | `/mnt/sd/Games/BIOS/` | `/mnt/sd/roms/`, `/mnt/internal/roms/` |
 | Game Covers | `/mnt/sd/Games/Covers/`, ROM sidecar | `/mnt/sd/roms/covers/`, `/mnt/internal/roms/covers/` |
+| Game Backdrops | `/mnt/sd/Games/Screens/` | `/mnt/sd/roms/screens/`, `/mnt/internal/roms/screens/` |
 | Saves and States | `/mnt/sd/Games/Saves/`, `/mnt/sd/Games/States/` | `/mnt/internal/roms/saves/`, `/mnt/internal/roms/states/` |
 | Videos | `/mnt/sd/Videos/` | `/mnt/sd/Movies/`, `/mnt/sd/media/`, `/mnt/internal/media/` |
 | Music | `/mnt/sd/Music/` | `/mnt/sd/media/`, `/mnt/internal/media/` |

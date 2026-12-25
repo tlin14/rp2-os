@@ -18,7 +18,7 @@ adb exec-out "/usr/bin/rp2-su mkdir -p '$SD_DIR'"
 if [ "$FILE_SZ" -le "$CHUNK_MAX" ]; then
   TMP_PATH="/tmp/$(basename "$LOCAL_FILE")"
   adb push "$LOCAL_FILE" "$TMP_PATH"
-  adb exec-out "/usr/bin/rp2-su mv -f '$TMP_PATH' '$SD_DEST' && /usr/bin/rp2-su sync"
+  adb exec-out "/usr/bin/rp2-su sh -c \"cp -f '$TMP_PATH' '$SD_DEST' && rm -f '$TMP_PATH' && sync\""
 else
   TMP_DIR="$(mktemp -d)"
   trap 'rm -rf "$TMP_DIR"' EXIT
@@ -28,7 +28,13 @@ else
     adb push "$part" /tmp/rp2_push_chunk
     adb exec-out "/usr/bin/rp2-su sh -c \"cat /tmp/rp2_push_chunk >> '${SD_DEST}.part' && rm -f /tmp/rp2_push_chunk\""
   done
-  adb exec-out "/usr/bin/rp2-su mv -f '${SD_DEST}.part' '$SD_DEST' && /usr/bin/rp2-su sync"
+  adb exec-out "/usr/bin/rp2-su sh -c \"mv -f '${SD_DEST}.part' '$SD_DEST' || cp -f '${SD_DEST}.part' '$SD_DEST'; rm -f '${SD_DEST}.part'; sync\""
 fi
 
-echo "Copied $LOCAL_FILE -> $SD_DEST"
+REMOTE_SZ="$(adb exec-out "/usr/bin/rp2-su stat -c%s '$SD_DEST' 2>/dev/null" | tr -d '\r\n')"
+if [ "$REMOTE_SZ" != "$FILE_SZ" ]; then
+  echo "ERROR: Size mismatch on $SD_DEST (got ${REMOTE_SZ:-0}, expected $FILE_SZ)"
+  exit 1
+fi
+
+echo "Copied $LOCAL_FILE -> $SD_DEST ($REMOTE_SZ bytes verified)"

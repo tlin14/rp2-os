@@ -30,6 +30,7 @@ mkdir -p \
   "$SD_MNT/Games/PS1" \
   "$SD_MNT/Games/BIOS" \
   "$SD_MNT/Games/Covers" \
+  "$SD_MNT/Games/Screens" \
   "$SD_MNT/Games/Saves" \
   "$SD_MNT/Games/States" \
   "$SD_MNT/Videos" \
@@ -59,7 +60,8 @@ Copy your files into the folders below. Insert the card into the Retroid Pocket 
 - Games/GBA/    Game Boy Advance ROMs (.gba)
 - Games/PS1/    PlayStation 1 images (.cue + .bin, .m3u, .chd, .pbp, .iso)
 - Games/BIOS/   Optional console BIOS files (for example scph5501.bin)
-- Games/Covers/ Optional game box art matching the ROM filename (.jpg or .png)
+- Games/Covers/  Optional game box art matching the ROM filename (.jpg or .png)
+- Games/Screens/ Optional gameplay backdrop art matching the ROM filename (.jpg or .png)
 - Games/Saves/  Automatic in-game battery saves (.srm)
 - Games/States/ Automatic save states (.state)
 - Videos/       Video files (.mp4, .mkv, .avi, .mov)
