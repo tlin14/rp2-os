@@ -5,6 +5,8 @@ models/
 os/usr/share/roms/
 hwparam.json
 .DS_Store
+__pycache__/
+*.pyc
 *.img
 *.bin
 *.gguf

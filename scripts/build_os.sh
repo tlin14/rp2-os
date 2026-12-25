@@ -6,6 +6,7 @@ mkdir -p "$ROOT_DIR/build"
 
 echo "=== Running ARMv7 OS build inside Docker (rp2os-builder) ==="
 docker run --rm --platform=linux/arm/v7 \
+  -e SKIP_BUNDLED_ROMS="${SKIP_BUNDLED_ROMS:-0}" \
   -v "$ROOT_DIR:/work" \
   rp2os-builder \
   sh -euc '
@@ -55,6 +56,10 @@ docker run --rm --platform=linux/arm/v7 \
     gcc -O2 -mcpu=cortex-a7 -mfpu=neon-vfpv4 -mfloat-abi=hard \
       /work/os/src/rp2_pcm_play.c -ldl -lm -o /work/build/rp2-pcm-play
     strip /work/build/rp2-pcm-play
+
+    gcc -O2 -mcpu=cortex-a7 -mfpu=neon-vfpv4 -mfloat-abi=hard \
+      /work/os/src/rp2_fm_audio.c -ldl -o /work/build/rp2-fm-audio
+    strip /work/build/rp2-fm-audio
 
     echo "--- [3/4] Building initramfs.cpio.gz ---"
     rm -rf /work/build/initramfs_root/*
@@ -112,9 +117,12 @@ docker run --rm --platform=linux/arm/v7 \
     cp /usr/share/alsa/alsa.conf /work/build/staging/usr/share/alsa/alsa.conf 2>/dev/null || true
     cp /etc/ssl/certs/ca-certificates.crt /work/build/staging/etc/ssl/certs/ 2>/dev/null || true
     ln -sf certs/ca-certificates.crt /work/build/staging/etc/ssl/cert.pem
-    cp /work/os/etc/firmware/* /work/build/staging/etc/firmware/ 2>/dev/null || true
+    cp -r /work/os/etc/firmware/* /work/build/staging/etc/firmware/ 2>/dev/null || true
     ln -sf /etc/firmware /work/build/staging/system/etc/firmware
     ln -sf /etc/firmware /work/build/staging/lib/firmware
+    mkdir -p /work/build/staging/etc/fmr
+    cp -r /work/os/etc/fmr/* /work/build/staging/etc/fmr/ 2>/dev/null || true
+    ln -sf /etc/fmr /work/build/staging/system/etc/fmr
     cp /work/os/etc/udhcpc/default.script /work/build/staging/etc/udhcpc/default.script
     chmod 755 /work/build/staging/etc/udhcpc/default.script
     cp /work/os/usr/bin/rp2-wifi /work/build/staging/usr/bin/rp2-wifi
@@ -160,6 +168,8 @@ EOF
     chmod 755 /work/build/staging/usr/bin/rp2-retro
     cp /work/build/rp2-pcm-play /work/build/staging/usr/bin/rp2-pcm-play
     chmod 755 /work/build/staging/usr/bin/rp2-pcm-play
+    cp /work/build/rp2-fm-audio /work/build/staging/usr/bin/rp2-fm-audio
+    chmod 755 /work/build/staging/usr/bin/rp2-fm-audio
     if [ -f /work/build/fceumm_libretro.so ]; then
       cp /work/build/fceumm_libretro.so /work/build/staging/usr/lib/libretro/fceumm_libretro.so
     fi
@@ -175,9 +185,11 @@ EOF
     if [ -f /work/build/gambatte_libretro.so ]; then
       cp /work/build/gambatte_libretro.so /work/build/staging/usr/lib/libretro/gambatte_libretro.so
     fi
-    cp /work/os/usr/share/roms/nes/*.nes /work/build/staging/usr/share/roms/nes/ 2>/dev/null || true
-    cp /work/os/usr/share/roms/snes/*.smc /work/os/usr/share/roms/snes/*.sfc /work/build/staging/usr/share/roms/snes/ 2>/dev/null || true
-    cp /work/os/usr/share/roms/gbc/*.gbc /work/build/staging/usr/share/roms/gbc/ 2>/dev/null || true
+    if [ "${SKIP_BUNDLED_ROMS:-0}" != "1" ]; then
+      cp /work/os/usr/share/roms/nes/*.nes /work/build/staging/usr/share/roms/nes/ 2>/dev/null || true
+      cp /work/os/usr/share/roms/snes/*.smc /work/os/usr/share/roms/snes/*.sfc /work/build/staging/usr/share/roms/snes/ 2>/dev/null || true
+      cp /work/os/usr/share/roms/gbc/*.gbc /work/build/staging/usr/share/roms/gbc/ 2>/dev/null || true
+    fi
     cp /work/os/usr/share/art/*.jpg /work/build/staging/usr/share/art/ 2>/dev/null || true
     cp /work/os/usr/share/bible/bible.bin /work/build/staging/usr/share/bible/ 2>/dev/null || true
     mkdir -p /work/build/staging/usr/share/bible/illus

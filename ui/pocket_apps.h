@@ -797,9 +797,9 @@ static void video_scan_all(void) {
         g_videos[i].thumb_rgba = NULL;
     }
     g_video_count = 0;
-    video_scan_dir("/mnt/sd/media");
-    video_scan_dir("/mnt/sd/Movies");
     video_scan_dir("/mnt/sd/Videos");
+    video_scan_dir("/mnt/sd/Movies");
+    video_scan_dir("/mnt/sd/media");
     video_scan_dir("/mnt/sd");
     video_scan_dir("/mnt/internal/media");
     video_sort();

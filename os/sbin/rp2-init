@@ -14,6 +14,13 @@ if [ -b /dev/mmcblk0p24 ]; then
   mount -t ext4 -o rw /dev/mmcblk0p24 /mnt/internal 2>&1 || true
 fi
 
+if [ -d /mnt/sd ]; then
+  mkdir -p /mnt/sd/Models \
+           /mnt/sd/Games/NES /mnt/sd/Games/SNES /mnt/sd/Games/GBC /mnt/sd/Games/GBA /mnt/sd/Games/PS1 \
+           /mnt/sd/Games/BIOS /mnt/sd/Games/Covers /mnt/sd/Games/Saves /mnt/sd/Games/States \
+           /mnt/sd/Videos /mnt/sd/Music /mnt/sd/Photos /mnt/sd/rp2os 2>/dev/null || true
+fi
+
 if [ ! -e /dev/fb0 ] && [ -e /dev/graphics/fb0 ]; then
   ln -s /dev/graphics/fb0 /dev/fb0
 fi
@@ -26,6 +33,7 @@ chmod 666 /dev/ptmx /dev/null /dev/zero /dev/urandom /dev/random 2>/dev/null || 
 [ -e /dev/stpwmt ] || mknod -m 660 /dev/stpwmt c 190 0
 [ -e /dev/stpbt ] || mknod -m 666 /dev/stpbt c 192 0
 [ -e /dev/wmtWifi ] || mknod -m 660 /dev/wmtWifi c 153 0
+[ -e /dev/fm ] || mknod -m 666 /dev/fm c 238 0
 
 if [ -f /mnt/sd/rp2os/browser.ext4.new ]; then
   mv -f /mnt/sd/rp2os/browser.ext4.new /mnt/sd/rp2os/browser.ext4 2>&1 || true

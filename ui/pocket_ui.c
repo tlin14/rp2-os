@@ -22,30 +22,13 @@
 #include <time.h>
 #include <unistd.h>
 
-#include "aladdin_screens.h"
 #include "app_icons.h"
-#include "arc3_screens.h"
 #include "art_catalog.h"
 #include "bible_illus.h"
 #include "bible_serif_font.h"
-#include "circus_screens.h"
-#include "contra_screens.h"
-#include "dbaa_screens.h"
-#include "emerald_screens.h"
-#include "firered_screens.h"
 #include "google_logo.h"
 #include "hd_font.h"
 #include "hd_icons.h"
-#include "kage_screens.h"
-#include "lom_screens.h"
-#include "mappy_screens.h"
-#include "mmx4_screens.h"
-#include "mpinball_screens.h"
-#include "pkpin_screens.h"
-#include "smb_screens.h"
-#include "smw_screens.h"
-#include "sotn_screens.h"
-#include "tetris_screens.h"
 #include "yt_logo.h"
 
 #define STB_IMAGE_IMPLEMENTATION
@@ -185,6 +168,7 @@ typedef enum {
     SUB_PHOTOS,
     SUB_ARTWALL,
     SUB_TERMINAL,
+    SUB_RADIO,
     SUB_SEARCH,
     SUB_MODELS
 } SubView;
@@ -201,7 +185,8 @@ typedef enum {
     OSK_MAIL_PASS,
     OSK_MAIL_SERVER,
     OSK_TERM,
-    OSK_CLOCK_CITY
+    OSK_CLOCK_CITY,
+    OSK_RADIO_SEARCH
 } OskMode;
 
 static OskMode g_osk_mode = OSK_CHAT;
@@ -262,7 +247,6 @@ static int g_active_chat = 0;
 static int g_ai_mode = 0;
 static int g_ai_starter_idx = 0;
 static int g_model_modal_cursor = 0;
-static int g_game_shot_flip = 0;
 
 typedef struct {
     const char *title;
@@ -558,6 +542,23 @@ static void get_osk_suggestions(const char *prompt, const char *out[3]) {
         }
         return;
     }
+    if (g_osk_mode == OSK_RADIO_SEARCH) {
+        static const char *RADIO_SUG[] = { "Piano", "Jazz", "Lofi", "Classical", "News", "NPR", "BBC", "Ambient", "Synthwave", "Chill" };
+        size_t plen = strlen(prompt);
+        int found = 0;
+        if (plen > 0) {
+            for (int i = 0; i < 10 && found < 3; i++) {
+                if (strncasecmp(RADIO_SUG[i], prompt, plen) == 0) out[found++] = RADIO_SUG[i];
+            }
+        }
+        const char *defs[3] = { "Piano", "Jazz", "Lofi" };
+        for (int i = 0; found < 3 && i < 3; i++) {
+            int dup = 0;
+            for (int j = 0; j < found; j++) if (strcmp(out[j], defs[i]) == 0) dup = 1;
+            if (!dup) out[found++] = defs[i];
+        }
+        return;
+    }
     if (g_osk_mode == OSK_TERM) {
         if (prompt[0] == '\0') {
             out[0] = "ls -la";
@@ -668,7 +669,7 @@ static void get_osk_suggestions(const char *prompt, const char *out[3]) {
 }
 
 static void apply_osk_suggestion(const char *word) {
-    if (g_osk_mode == OSK_CLOCK_CITY || g_osk_mode == OSK_WEATHER_CITY) {
+    if (g_osk_mode == OSK_CLOCK_CITY || g_osk_mode == OSK_WEATHER_CITY || g_osk_mode == OSK_RADIO_SEARCH) {
         snprintf(g_custom_prompt, sizeof(g_custom_prompt), "%s", word);
         return;
     }
@@ -1224,11 +1225,6 @@ static void launch_retro_game(const char *core, const char *rom, int in_fds[MAX_
     usleep(200000);
     open_retroid_input();
     drain_input_events(in_fds, in_cnt);
-}
-
-static void launch_retro_game_any(const char *core, const char *p1, const char *p2, int in_fds[MAX_EVENTS], int in_cnt) {
-    if (p1 && access(p1, R_OK) == 0) launch_retro_game(core, p1, in_fds, in_cnt);
-    else if (p2 && access(p2, R_OK) == 0) launch_retro_game(core, p2, in_fds, in_cnt);
 }
 
 static UiButton poll_retroid_gpio(void) {
@@ -2499,6 +2495,11 @@ static void scan_models_in(const char *dir_path, const char *loc_tag, int want_r
             ? (len > 5 && strcmp(ent->d_name + len - 5, ".rp2m") == 0)
             : (len > 5 && strcmp(ent->d_name + len - 5, ".gguf") == 0);
         if (match) {
+            int dup = 0;
+            for (int i = 0; i < g_model_count; i++) {
+                if (strcasecmp(g_models[i].name, ent->d_name) == 0) { dup = 1; break; }
+            }
+            if (dup) continue;
             ModelInfo *m = &g_models[g_model_count];
             snprintf(m->name, sizeof(m->name), "%s", ent->d_name);
             snprintf(m->path, sizeof(m->path), "%s/%s", dir_path, ent->d_name);
@@ -2514,8 +2515,10 @@ static void scan_models_in(const char *dir_path, const char *loc_tag, int want_r
 
 static void scan_models(void) {
     g_model_count = 0;
+    scan_models_in("/mnt/sd/Models", "MicroSD", 1);
     scan_models_in("/mnt/internal/models", "Internal eMMC", 1);
     scan_models_in("/mnt/sd/rp2os/models", "MicroSD", 1);
+    scan_models_in("/mnt/sd/Models", "MicroSD", 0);
     scan_models_in("/mnt/internal/models", "Internal eMMC", 0);
     scan_models_in("/mnt/sd/rp2os/models", "MicroSD", 0);
     g_selected_model = 0;
@@ -2672,6 +2675,8 @@ static void load_file_preview(int idx) {
 
 static void scan_files(void) {
     g_file_count = 0;
+    scan_files_in("/mnt/sd");
+    scan_files_in("/mnt/sd/Models");
     scan_files_in("/mnt/sd/rp2os");
     scan_files_in("/mnt/internal");
     if (g_file_cursor >= g_file_count) g_file_cursor = 0;
@@ -3791,6 +3796,7 @@ static void draw_agent_pane(Framebuffer *fb, int cursor, int focus_main) {
 
 static void run_llm_prompt(Framebuffer *fb, const char *prompt, int cursor, int in_fds[MAX_EVENTS], int in_cnt, int is_followup);
 
+#include "pocket_radio.h"
 #include "pocket_views.h"
 
 static int fetch_llm_web_context(const char *prompt, char *out, size_t out_sz) {
@@ -3867,7 +3873,7 @@ static int fetch_llm_web_context(const char *prompt, char *out, size_t out_sz) {
 
 static void run_llm_prompt(Framebuffer *fb, const char *prompt, int cursor, int in_fds[MAX_EVENTS], int in_cnt, int is_followup) {
     if (g_model_count == 0) {
-        snprintf(g_chat_output, sizeof(g_chat_output), "No models found in /mnt/internal/models or /mnt/sd/rp2os/models.");
+        snprintf(g_chat_output, sizeof(g_chat_output), "No local models found. Copy .rp2m or .gguf files into Models/ on your microSD card, then press Y -> X to rescan.");
         return;
     }
 
@@ -4133,6 +4139,37 @@ int main(int argc, char **argv) {
             }
             draw_new_app_subview(&fb, SUB_TERMINAL);
             if (argc >= 6 && strcmp(argv[5], "hint") == 0) draw_app_hint_overlay(&fb);
+        } else if (strcmp(argv[2], "radio_fm") == 0) {
+            g_radio_tab = 0;
+            g_radio_fm_hw = 1;
+            g_radio_fm_hp = 1;
+            g_radio_fm_playing = 1;
+            g_radio_fm_freq = 885;
+            g_radio_fm_rssi = -62;
+            g_radio_fm_stereo = 1;
+            snprintf(g_radio_fm_ps, sizeof(g_radio_fm_ps), "KQED-FM");
+            snprintf(g_radio_fm_rt, sizeof(g_radio_fm_rt), "Morning Edition - Live San Francisco");
+            snprintf(g_radio_fm_status, sizeof(g_radio_fm_status), "MT6580 FM I2S LIVE");
+            draw_new_app_subview(&fb, SUB_RADIO);
+            if (argc >= 5 && strcmp(argv[4], "hint") == 0) draw_app_hint_overlay(&fb);
+        } else if (strcmp(argv[2], "radio_web") == 0) {
+            g_radio_tab = 1;
+            radio_web_load_defaults();
+            g_radio_web_playing = 1;
+            g_radio_web_active = 4;
+            g_radio_web_sel = 4;
+            g_radio_web_start_t = mono_now() - 254.0;
+            snprintf(g_radio_web_status, sizeof(g_radio_web_status), "ON AIR  |  Paris | Classical & Piano");
+            for (int i = 0; i < 32; i++) {
+                float v = 0.25f + 0.58f * fabsf(sinf((float)i * 0.31f + 0.8f)) * (1.0f - 0.35f * ((float)i / 31.0f));
+                g_radio_bars[i] = v;
+                g_radio_peaks[i] = fminf(1.0f, v + 0.08f);
+            }
+            for (int i = 0; i < 64; i++) {
+                g_radio_wave[i] = 0.45f * sinf((float)i * 0.32f) * sinf((float)i * 3.14159f / 63.0f);
+            }
+            draw_new_app_subview(&fb, SUB_RADIO);
+            if (argc >= 5 && strcmp(argv[4], "hint") == 0) draw_app_hint_overlay(&fb);
         } else if (strcmp(argv[2], "metronome") == 0) {
             draw_new_app_subview(&fb, SUB_METRONOME);
         } else if (strcmp(argv[2], "bible") == 0) {
@@ -4296,6 +4333,7 @@ int main(int argc, char **argv) {
     play_boot_splash(&fb, in_fds, in_cnt);
 
     scan_models();
+    games_scan_all();
     scan_files();
     clock_load_saved_loc();
     start_prompt_gen();
@@ -4324,6 +4362,13 @@ int main(int argc, char **argv) {
         }
         if (sub == SUB_TERMINAL && (g_term_fd >= 0 || g_term_pid > 0)) {
             if (term_poll_output()) need_redraw = 1;
+        }
+        if (sub == SUB_RADIO) {
+            if (g_radio_tab == 0) {
+                if (radio_fm_poll()) need_redraw = 1;
+            } else {
+                if (radio_web_poll()) need_redraw = 1;
+            }
         }
         if (sub == SUB_INPUT_TEST || sub == SUB_BT || (sub == SUB_GOL && g_gol_running) ||
             sub == SUB_CLOCK || sub == SUB_METRONOME || (sub == SUB_PHOTOS && g_photo_slide)) {
@@ -4363,6 +4408,7 @@ int main(int argc, char **argv) {
                                     (g_osk_mode == OSK_MAIL_SERVER) ? "IMAP SERVER" :
                                     (g_osk_mode == OSK_TERM) ? "TERMINAL COMMAND" :
                                     (g_osk_mode == OSK_CLOCK_CITY) ? "WORLD CLOCK CITY" :
+                                    (g_osk_mode == OSK_RADIO_SEARCH) ? "SEARCH WORLD RADIO" :
                                     (g_osk_mode == OSK_WIFI_PASS) ? "WI-FI PASSWORD" : "AI AGENTS PROMPT";
             int is_secret = (g_osk_mode == OSK_MAIL_PASS || g_osk_mode == OSK_WIFI_PASS) && !g_osk_show_secret;
             draw_app_chrome(&fb, osk_title, "D-Pad: Key   A: Type   B: Del   Y: abc/ABC/!@#   X: Space   L2: Show/Hide   Start: Done");
@@ -4717,7 +4763,7 @@ int main(int argc, char **argv) {
             draw_universal_search(&fb);
         } else if (sub == SUB_MODELS) {
             draw_models_modal(&fb);
-        } else if (sub >= SUB_CHATGPT && sub <= SUB_TERMINAL) {
+        } else if (sub >= SUB_CHATGPT && sub <= SUB_RADIO) {
             draw_new_app_subview(&fb, sub);
         } else if (rail == RAIL_AI) {
             draw_ide_chrome(&fb, RAIL_AI,
@@ -4746,6 +4792,7 @@ int main(int argc, char **argv) {
         UiButton b = poll_retroid_gpio();
         if (b == UI_NONE) {
             int pto = (sub == SUB_METRONOME && g_met_running) ? 8000 :
+                      (sub == SUB_RADIO && g_radio_tab == 1 && g_radio_web_playing) ? 28000 :
                       (sub == SUB_TERMINAL && (g_term_pid > 0 || g_term_fd >= 0)) ? 12000 : 25000;
             b = poll_button_timeout(in_fds, in_cnt, pto);
         }
@@ -4779,12 +4826,14 @@ int main(int argc, char **argv) {
                       (g_osk_mode == OSK_MAIL_EMAIL || g_osk_mode == OSK_MAIL_PASS || g_osk_mode == OSK_MAIL_SERVER) ? SUB_EMAIL :
                       (g_osk_mode == OSK_TERM) ? SUB_TERMINAL :
                       (g_osk_mode == OSK_CLOCK_CITY) ? SUB_CLOCK :
+                      (g_osk_mode == OSK_RADIO_SEARCH) ? SUB_RADIO :
                       (g_osk_mode == OSK_WEATHER_CITY) ? SUB_WEATHER : SUB_NONE;
             } else if (sub != SUB_NONE) {
                 if (sub == SUB_METRONOME) { g_met_running = 0; metronome_audio_stop(); }
                 if (sub == SUB_PHOTOS) g_photo_slide = 0;
                 if (sub == SUB_ARTWALL) g_art_slide = 0;
                 if (sub == SUB_TERMINAL) { term_stop_cmd(); g_term_menu = 0; }
+                if (sub == SUB_RADIO) radio_shutdown_all();
                 if (sub == SUB_BIBLE) bible_save_state();
                 sub = SUB_NONE;
             } else {
@@ -4934,6 +4983,7 @@ int main(int argc, char **argv) {
                           (g_osk_mode == OSK_MAIL_EMAIL || g_osk_mode == OSK_MAIL_PASS || g_osk_mode == OSK_MAIL_SERVER) ? SUB_EMAIL :
                           (g_osk_mode == OSK_TERM) ? SUB_TERMINAL :
                           (g_osk_mode == OSK_CLOCK_CITY) ? SUB_CLOCK :
+                          (g_osk_mode == OSK_RADIO_SEARCH) ? SUB_RADIO :
                           (g_osk_mode == OSK_WEATHER_CITY) ? SUB_WEATHER : SUB_NONE;
                 }
             } else if (b == UI_START && (g_custom_prompt[0] != '\0' || g_osk_mode == OSK_MAIL_EMAIL || g_osk_mode == OSK_MAIL_PASS || g_osk_mode == OSK_MAIL_SERVER || g_osk_mode == OSK_TERM)) {
@@ -4984,6 +5034,13 @@ int main(int argc, char **argv) {
                     sub = SUB_TERMINAL;
                     snprintf(g_term_cmd, sizeof(g_term_cmd), "%s", g_custom_prompt);
                     if (g_term_cmd[0]) term_start_cmd(g_term_cmd);
+                } else if (g_osk_mode == OSK_RADIO_SEARCH) {
+                    sub = SUB_RADIO;
+                    g_radio_tab = 1;
+                    snprintf(g_radio_web_status, sizeof(g_radio_web_status), "SEARCHING \"%s\"...", g_custom_prompt);
+                    draw_new_app_subview(&fb, SUB_RADIO);
+                    fb_present(&fb);
+                    radio_web_search(g_custom_prompt);
                 } else {
                     sub = SUB_NONE;
                     focus_main = 1;
@@ -5443,6 +5500,62 @@ int main(int argc, char **argv) {
                     sub = SUB_AI_OSK;
                 }
             }
+        } else if (sub == SUB_RADIO) {
+            if (b == UI_L1 || b == UI_R1) {
+                g_radio_tab = 1 - g_radio_tab;
+                if (g_radio_tab == 0) {
+                    radio_web_stop();
+                    radio_fm_open();
+                } else {
+                    radio_fm_set_mute(1);
+                    if (g_radio_web_cnt == 0) radio_web_load_defaults();
+                }
+            } else if (g_radio_tab == 0) {
+                if (b == UI_LEFT) radio_fm_tune(g_radio_fm_freq - 1);
+                else if (b == UI_RIGHT) radio_fm_tune(g_radio_fm_freq + 1);
+                else if (b == UI_L2) radio_fm_seek(-1);
+                else if (b == UI_R2) radio_fm_seek(1);
+                else if (b == UI_UP && g_radio_preset_cnt > 0) {
+                    g_radio_preset_sel = (g_radio_preset_sel + g_radio_preset_cnt - 1) % g_radio_preset_cnt;
+                    radio_fm_tune(g_radio_presets[g_radio_preset_sel].freq);
+                } else if (b == UI_DOWN && g_radio_preset_cnt > 0) {
+                    g_radio_preset_sel = (g_radio_preset_sel + 1) % g_radio_preset_cnt;
+                    radio_fm_tune(g_radio_presets[g_radio_preset_sel].freq);
+                } else if (b == UI_A) {
+                    radio_fm_set_mute(g_radio_fm_playing ? 1 : 0);
+                } else if (b == UI_B) {
+                    radio_fm_set_mute(1);
+                } else if (b == UI_X) {
+                    radio_toggle_preset();
+                } else if (b == UI_Y) {
+                    radio_fm_full_scan(&fb);
+                } else if (b == UI_START) {
+                    radio_fm_toggle_ant();
+                }
+            } else {
+                if (b == UI_UP && g_radio_web_cnt > 0) {
+                    g_radio_web_sel = (g_radio_web_sel + g_radio_web_cnt - 1) % g_radio_web_cnt;
+                } else if (b == UI_DOWN && g_radio_web_cnt > 0) {
+                    g_radio_web_sel = (g_radio_web_sel + 1) % g_radio_web_cnt;
+                } else if (b == UI_A && g_radio_web_cnt > 0) {
+                    radio_web_start(g_radio_web_sel);
+                } else if (b == UI_B) {
+                    radio_web_stop();
+                } else if (b == UI_L2) {
+                    g_radio_viz_theme = (g_radio_viz_theme + 3) % 4;
+                } else if (b == UI_R2) {
+                    g_radio_viz_theme = (g_radio_viz_theme + 1) % 4;
+                } else if (b == UI_X) {
+                    g_osk_mode = OSK_RADIO_SEARCH;
+                    g_osk_layer = 0;
+                    g_osk_show_secret = 0;
+                    g_custom_prompt[0] = '\0';
+                    g_osk_r = 1; g_osk_c = 0;
+                    sub = SUB_AI_OSK;
+                } else if (b == UI_Y) {
+                    radio_web_load_defaults();
+                }
+            }
         } else if (sub == SUB_WIFI) {
             if (b == UI_B) sub = SUB_NONE;
             else if (b == UI_Y) wifi_scan_networks();
@@ -5663,62 +5776,32 @@ int main(int argc, char **argv) {
                 }
             }
         } else if (rail == RAIL_GAMES) {
-            if (b == UI_LEFT) {
-                int prev = cursor;
-                cursor = (cursor + GAME_COUNT - 1) % GAME_COUNT;
-                animate_games_carousel(&fb, prev, cursor, -1);
-            } else if (b == UI_RIGHT) {
-                int prev = cursor;
-                cursor = (cursor + 1) % GAME_COUNT;
-                animate_games_carousel(&fb, prev, cursor, 1);
-            } else if (b == UI_Y) {
-                g_game_shot_flip = !g_game_shot_flip;
-            } else if (b == UI_A || b == UI_START) {
-                if (cursor == 0) {
-                    launch_retro_game("/usr/lib/libretro/fceumm_libretro.so", "/usr/share/roms/nes/Tetris.nes", in_fds, in_cnt);
-                } else if (cursor == 1) {
-                    launch_retro_game("/usr/lib/libretro/fceumm_libretro.so", "/usr/share/roms/nes/Contra.nes", in_fds, in_cnt);
-                } else if (cursor == 2) {
-                    launch_retro_game("/usr/lib/libretro/fceumm_libretro.so", "/usr/share/roms/nes/LegendOfKage.nes", in_fds, in_cnt);
-                } else if (cursor == 3) {
-                    launch_retro_game("/usr/lib/libretro/fceumm_libretro.so", "/usr/share/roms/nes/CircusCharlie.nes", in_fds, in_cnt);
-                } else if (cursor == 4) {
-                    launch_retro_game("/usr/lib/libretro/gpsp_libretro.so", "/mnt/internal/roms/gba/PokemonEmerald.gba", in_fds, in_cnt);
-                } else if (cursor == 5) {
-                    launch_retro_game("/usr/lib/libretro/snes9x2005_libretro.so", "/usr/share/roms/snes/SuperMarioWorld.smc", in_fds, in_cnt);
-                } else if (cursor == 6) {
-                    launch_retro_game_any("/usr/lib/libretro/pcsx_rearmed_libretro.so", "/mnt/internal/roms/ps1/Castlevania - Symphony of the Night (USA).cue", "/mnt/sd/roms/ps1/Castlevania - Symphony of the Night (USA).cue", in_fds, in_cnt);
-                } else if (cursor == 7) {
-                    launch_retro_game("/usr/lib/libretro/fceumm_libretro.so", "/usr/share/roms/nes/SuperMarioBros.nes", in_fds, in_cnt);
-                } else if (cursor == 8) {
-                    launch_retro_game("/usr/lib/libretro/fceumm_libretro.so", "/usr/share/roms/nes/Mappy.nes", in_fds, in_cnt);
-                } else if (cursor == 9) {
-                    launch_retro_game("/usr/lib/libretro/snes9x2005_libretro.so", "/usr/share/roms/snes/Aladdin.sfc", in_fds, in_cnt);
-                } else if (cursor == 10) {
-                    launch_retro_game("/usr/lib/libretro/gambatte_libretro.so", "/usr/share/roms/gbc/PokemonPinball.gbc", in_fds, in_cnt);
-                } else if (cursor == 11) {
-                    launch_retro_game_any("/usr/lib/libretro/gpsp_libretro.so", "/mnt/sd/roms/gba/PokemonFireRed.gba", "/mnt/internal/roms/gba/PokemonFireRed.gba", in_fds, in_cnt);
-                } else if (cursor == 12) {
-                    launch_retro_game_any("/usr/lib/libretro/gpsp_libretro.so", "/mnt/sd/roms/gba/MarioPinballLand.gba", "/mnt/internal/roms/gba/MarioPinballLand.gba", in_fds, in_cnt);
-                } else if (cursor == 13) {
-                    launch_retro_game_any("/usr/lib/libretro/gpsp_libretro.so", "/mnt/sd/roms/gba/DragonBallAdvancedAdventure.gba", "/mnt/internal/roms/gba/DragonBallAdvancedAdventure.gba", in_fds, in_cnt);
-                } else if (cursor == 14) {
-                    launch_retro_game_any("/usr/lib/libretro/pcsx_rearmed_libretro.so", "/mnt/sd/roms/ps1/Mega Man X4 (USA).cue", "/mnt/internal/roms/ps1/Mega Man X4 (USA).cue", in_fds, in_cnt);
-                } else if (cursor == 15) {
-                    launch_retro_game_any("/usr/lib/libretro/pcsx_rearmed_libretro.so", "/mnt/sd/roms/ps1/Legend of Mana (USA).cue", "/mnt/internal/roms/ps1/Legend of Mana (USA).cue", in_fds, in_cnt);
-                } else if (cursor == 16) {
-                    launch_retro_game_any("/usr/lib/libretro/pcsx_rearmed_libretro.so", "/mnt/sd/roms/ps1/Arc the Lad III (USA).m3u", "/mnt/internal/roms/ps1/Arc the Lad III (USA).m3u", in_fds, in_cnt);
+            if (b == UI_Y) {
+                games_scan_all();
+                if (cursor >= g_game_count) cursor = 0;
+            } else if (g_game_count > 0) {
+                if (b == UI_LEFT && g_game_count > 1) {
+                    int prev = cursor;
+                    cursor = (cursor + g_game_count - 1) % g_game_count;
+                    animate_games_carousel(&fb, prev, cursor, -1);
+                } else if (b == UI_RIGHT && g_game_count > 1) {
+                    int prev = cursor;
+                    cursor = (cursor + 1) % g_game_count;
+                    animate_games_carousel(&fb, prev, cursor, 1);
+                } else if (b == UI_A || b == UI_START) {
+                    const GameItem *cg = &g_games[cursor];
+                    launch_retro_game(SYS_STYLES[cg->sys].core, cg->path, in_fds, in_cnt);
                 }
             }
         } else if (rail == RAIL_APPS) {
             if (b == UI_LEFT) {
-                cursor = (cursor % 5 == 0) ? (cursor + 4) : (cursor - 1);
+                cursor = (cursor % 4 == 0) ? (cursor + 3) : (cursor - 1);
             } else if (b == UI_RIGHT) {
-                cursor = (cursor % 5 == 4) ? (cursor - 4) : (cursor + 1);
+                cursor = (cursor % 4 == 3) ? (cursor - 3) : (cursor + 1);
             } else if (b == UI_UP) {
-                if (cursor >= 5) cursor -= 5;
+                if (cursor >= 4) cursor -= 4;
             } else if (b == UI_DOWN) {
-                if (cursor + 5 < METRO_APP_COUNT) cursor += 5;
+                if (cursor + 4 < METRO_APP_COUNT) cursor += 4;
             } else if (b == UI_A || b == UI_START) {
                 if (cursor == 0) {
                     sub = SUB_GOOGLE;
@@ -5780,6 +5863,10 @@ int main(int argc, char **argv) {
                     term_init();
                     g_term_menu = 0;
                     sub = SUB_TERMINAL;
+                } else if (cursor == 15) {
+                    g_radio_tab = 0;
+                    radio_fm_open();
+                    sub = SUB_RADIO;
                 }
             }
         } else if (rail == RAIL_SYS) {

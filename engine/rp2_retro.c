@@ -527,6 +527,54 @@ static void log_cb(int level, const char *fmt, ...) {
     va_end(ap);
 }
 
+static char g_sys_dir[128] = "/mnt/sd/Games/BIOS";
+static char g_save_dir[128] = "/mnt/sd/Games/Saves";
+static char g_state_dir[128] = "/mnt/sd/Games/States";
+
+static void ensure_dir_tree(const char *path) {
+    char tmp[256];
+    snprintf(tmp, sizeof(tmp), "%s", path);
+    for (char *p = tmp + 1; *p; p++) {
+        if (*p == '/') {
+            *p = '\0';
+            mkdir(tmp, 0777);
+            *p = '/';
+        }
+    }
+    mkdir(tmp, 0777);
+}
+
+static void init_storage_dirs(void) {
+    const char *bios_dirs[3] = { "/mnt/sd/Games/BIOS", "/mnt/sd/roms", "/mnt/internal/roms" };
+    const char *bios_names[4] = { "scph5501.bin", "scph5500.bin", "scph5502.bin", "gba_bios.bin" };
+    int found_bios = 0;
+    for (int d = 0; d < 3 && !found_bios; d++) {
+        for (int b = 0; b < 4; b++) {
+            char p[256];
+            snprintf(p, sizeof(p), "%s/%s", bios_dirs[d], bios_names[b]);
+            if (access(p, R_OK) == 0) {
+                snprintf(g_sys_dir, sizeof(g_sys_dir), "%s", bios_dirs[d]);
+                found_bios = 1;
+                break;
+            }
+        }
+    }
+    if (!found_bios) {
+        if (access("/mnt/sd/Games", W_OK) == 0 || access("/mnt/sd", W_OK) == 0) {
+            snprintf(g_sys_dir, sizeof(g_sys_dir), "/mnt/sd/Games/BIOS");
+        } else {
+            snprintf(g_sys_dir, sizeof(g_sys_dir), "/mnt/internal/roms");
+        }
+    }
+    if (access("/mnt/sd", W_OK) == 0) {
+        snprintf(g_save_dir, sizeof(g_save_dir), "/mnt/sd/Games/Saves");
+        snprintf(g_state_dir, sizeof(g_state_dir), "/mnt/sd/Games/States");
+    } else {
+        snprintf(g_save_dir, sizeof(g_save_dir), "/mnt/internal/roms/saves");
+        snprintf(g_state_dir, sizeof(g_state_dir), "/mnt/internal/roms/states");
+    }
+}
+
 static bool env_cb(unsigned cmd, void *data) {
     switch (cmd) {
         case RETRO_ENVIRONMENT_SET_PIXEL_FORMAT:
@@ -561,10 +609,10 @@ static bool env_cb(unsigned cmd, void *data) {
             }
             return true;
         case RETRO_ENVIRONMENT_GET_SYSTEM_DIRECTORY:
-            *(const char **)data = "/mnt/internal/roms";
+            *(const char **)data = g_sys_dir;
             return true;
         case RETRO_ENVIRONMENT_GET_SAVE_DIRECTORY:
-            *(const char **)data = "/mnt/internal/roms/saves";
+            *(const char **)data = g_save_dir;
             return true;
         case RETRO_ENVIRONMENT_GET_CAN_DUPE:
             *(bool *)data = true;
@@ -969,7 +1017,12 @@ static int16_t input_state_cb(unsigned port, unsigned device, unsigned index, un
 static void build_save_path(const char *rom_path, char *out, size_t out_sz) {
     const char *base = strrchr(rom_path, '/');
     base = base ? (base + 1) : rom_path;
-    snprintf(out, out_sz, "/mnt/internal/roms/saves/%s.srm", base);
+    char sd_p[256], legacy_p[256];
+    snprintf(sd_p, sizeof(sd_p), "%s/%s.srm", g_save_dir, base);
+    snprintf(legacy_p, sizeof(legacy_p), "/mnt/internal/roms/saves/%s.srm", base);
+    if (access(sd_p, R_OK) == 0) snprintf(out, out_sz, "%s", sd_p);
+    else if (access(legacy_p, R_OK) == 0) snprintf(out, out_sz, "%s", legacy_p);
+    else snprintf(out, out_sz, "%s", sd_p);
 }
 
 static void load_sram(const char *srm_path, void *(*get_mem)(unsigned), size_t (*get_sz)(unsigned)) {
@@ -988,7 +1041,10 @@ static void save_sram(const char *srm_path, void *(*get_mem)(unsigned), size_t (
     size_t sz = get_sz(RETRO_MEMORY_SAVE_RAM);
     void *ptr = get_mem(RETRO_MEMORY_SAVE_RAM);
     if (!ptr || sz == 0) return;
-    mkdir("/mnt/internal/roms/saves", 0777);
+    char dir[256];
+    snprintf(dir, sizeof(dir), "%s", srm_path);
+    char *sl = strrchr(dir, '/');
+    if (sl) { *sl = '\0'; ensure_dir_tree(dir); }
     FILE *f = fopen(srm_path, "wb");
     if (!f) return;
     fwrite(ptr, 1, sz, f);
@@ -1000,7 +1056,12 @@ static void save_sram(const char *srm_path, void *(*get_mem)(unsigned), size_t (
 static void build_state_path(const char *rom_path, char *out, size_t out_sz) {
     const char *base = strrchr(rom_path, '/');
     base = base ? (base + 1) : rom_path;
-    snprintf(out, out_sz, "/mnt/internal/roms/states/%s.state", base);
+    char sd_p[256], legacy_p[256];
+    snprintf(sd_p, sizeof(sd_p), "%s/%s.state", g_state_dir, base);
+    snprintf(legacy_p, sizeof(legacy_p), "/mnt/internal/roms/states/%s.state", base);
+    if (access(sd_p, R_OK) == 0) snprintf(out, out_sz, "%s", sd_p);
+    else if (access(legacy_p, R_OK) == 0) snprintf(out, out_sz, "%s", legacy_p);
+    else snprintf(out, out_sz, "%s", sd_p);
 }
 
 static int do_save_state(const char *state_path, size_t (*r_ser_sz)(void), bool (*r_ser)(void *, size_t)) {
@@ -1011,7 +1072,10 @@ static int do_save_state(const char *state_path, size_t (*r_ser_sz)(void), bool 
     if (!buf) return 0;
     int ok = 0;
     if (r_ser(buf, sz)) {
-        mkdir("/mnt/internal/roms/states", 0777);
+        char dir[256];
+        snprintf(dir, sizeof(dir), "%s", state_path);
+        char *sl = strrchr(dir, '/');
+        if (sl) { *sl = '\0'; ensure_dir_tree(dir); }
         FILE *f = fopen(state_path, "wb");
         if (f) {
             if (fwrite(buf, 1, sz, f) == sz) {
@@ -1062,7 +1126,12 @@ static void wait_buttons_release(void) {
 static void build_disc_path(const char *rom_path, char *out, size_t out_sz) {
     const char *base = strrchr(rom_path, '/');
     base = base ? (base + 1) : rom_path;
-    snprintf(out, out_sz, "/mnt/internal/roms/saves/%s.disc", base);
+    char sd_p[256], legacy_p[256];
+    snprintf(sd_p, sizeof(sd_p), "%s/%s.disc", g_save_dir, base);
+    snprintf(legacy_p, sizeof(legacy_p), "/mnt/internal/roms/saves/%s.disc", base);
+    if (access(sd_p, R_OK) == 0) snprintf(out, out_sz, "%s", sd_p);
+    else if (access(legacy_p, R_OK) == 0) snprintf(out, out_sz, "%s", legacy_p);
+    else snprintf(out, out_sz, "%s", sd_p);
 }
 
 static void save_active_disc(const char *disc_path) {
@@ -1072,8 +1141,10 @@ static void save_active_disc(const char *disc_path) {
     unsigned idx = g_disk.get_image_index();
     char img_path[512] = "";
     if (g_disk.get_image_path) g_disk.get_image_path(idx, img_path, sizeof(img_path));
-    mkdir("/mnt/internal/roms", 0755);
-    mkdir("/mnt/internal/roms/saves", 0755);
+    char dir[256];
+    snprintf(dir, sizeof(dir), "%s", disc_path);
+    char *sl = strrchr(dir, '/');
+    if (sl) { *sl = '\0'; ensure_dir_tree(dir); }
     FILE *f = fopen(disc_path, "w");
     if (!f) return;
     fprintf(f, "%u\n%s\n", idx, img_path);
@@ -1331,6 +1402,8 @@ int main(int argc, char **argv) {
         init_input();
         wait_buttons_release();
     }
+
+    init_storage_dirs();
 
     r_set_env(env_cb);
     r_set_vid(video_cb);

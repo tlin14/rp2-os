@@ -21,9 +21,9 @@ docker run --rm --platform=linux/arm/v7 -v "$ROOT_DIR:/work" rp2os-builder sh -e
 
 echo ""
 echo "=== [3/5] Verify pack_bootimg.py with synthetic MediaTek boot.img ==="
-python3 - <<'PY'
+ROOT_DIR="$ROOT_DIR" python3 - <<'PY'
 import os, struct, subprocess, sys
-root = "/Users/tiwen/Code/hack-rp2"
+root = os.environ["ROOT_DIR"]
 stock = os.path.join(root, "build", "test_stock_boot.img")
 out = os.path.join(root, "build", "test_rp2os_boot.img")
 initramfs = os.path.join(root, "build", "initramfs.cpio.gz")

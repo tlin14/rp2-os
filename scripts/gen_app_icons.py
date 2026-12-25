@@ -139,6 +139,20 @@ def draw_terminal():
     return finish(img)
 
 
+def draw_radio():
+    img = new_canvas()
+    d = ImageDraw.Draw(img)
+    lw = 8
+    d.line([(24, 34), (84, 12)], fill=255, width=7)
+    d.ellipse([80, 6, 94, 20], fill=255)
+    d.rounded_rectangle([10, 34, W - 10, W - 12], radius=14, outline=255, width=lw)
+    d.ellipse([24, 52, 58, 86], outline=255, width=7)
+    d.ellipse([36, 64, 46, 74], fill=255)
+    d.rounded_rectangle([66, 50, W - 22, 68], radius=4, fill=255)
+    d.line([(68, 80), (W - 22, 80)], fill=255, width=6)
+    return finish(img)
+
+
 def emit_mask(f, name, img):
     data = list(img.getdata())
     f.write(f"static const uint8_t {name}[{len(data)}] = {{\n")
@@ -161,6 +175,7 @@ def main():
         ("ICON_METRO_PHOTOS", draw_photos()),
         ("ICON_METRO_ARTWALL", draw_artwall()),
         ("ICON_METRO_TERMINAL", draw_terminal()),
+        ("ICON_METRO_RADIO", draw_radio()),
     ]
     with open("ui/app_icons.h", "w") as f:
         f.write("#ifndef APP_ICONS_H\n#define APP_ICONS_H\n#include <stdint.h>\n\n")

@@ -62,9 +62,14 @@ EOF
     (cd /tmp/sim_init && find . | cpio -H newc -o 2>/dev/null | gzip -1 > /work/build/sim/sim-initramfs.cpio.gz)
 
     rm -rf /tmp/sd_stage
-    mkdir -p /tmp/sd_stage/rp2os/models
-    cp /work/models/*.rp2m /tmp/sd_stage/rp2os/models/ 2>/dev/null || true
-    cp /work/models/SmolLM2-135M-Instruct-Q4_K_M.gguf /tmp/sd_stage/rp2os/models/ 2>/dev/null || true
+    mkdir -p /tmp/sd_stage/Models \
+             /tmp/sd_stage/Games/NES /tmp/sd_stage/Games/SNES /tmp/sd_stage/Games/GBC \
+             /tmp/sd_stage/Games/GBA /tmp/sd_stage/Games/PS1 /tmp/sd_stage/Games/BIOS \
+             /tmp/sd_stage/Games/Covers /tmp/sd_stage/Games/Saves /tmp/sd_stage/Games/States \
+             /tmp/sd_stage/Videos /tmp/sd_stage/Music /tmp/sd_stage/Photos \
+             /tmp/sd_stage/rp2os
+    cp /work/models/*.rp2m /tmp/sd_stage/Models/ 2>/dev/null || true
+    cp /work/models/SmolLM2-135M-Instruct-Q4_K_M.gguf /tmp/sd_stage/Models/ 2>/dev/null || true
     rm -f /work/build/sim/sdcard.ext4
     mke2fs -t ext4 -d /tmp/sd_stage -L RP2SD -m 0 /work/build/sim/sdcard.ext4 1200M >/dev/null
 

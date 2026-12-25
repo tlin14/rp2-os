@@ -13,7 +13,7 @@ typedef struct {
     const uint8_t *mask;
 } MetroApp;
 
-#define METRO_APP_COUNT 15
+#define METRO_APP_COUNT 16
 static const MetroApp METRO_APPS[METRO_APP_COUNT] = {
     { "Google", "Search & Discover", "iPhone-style Google search, Discover feed & modern JS web pages.", "WEB", {255,255,255}, {32,33,36}, 0, 1, NULL },
     { "YouTube", "Search | 480p", "Search and play live YouTube videos over Wi-Fi directly to /dev/fb0.", "LIVE", {209,52,56}, {255,255,255}, 0, 2, NULL },
@@ -29,111 +29,368 @@ static const MetroApp METRO_APPS[METRO_APP_COUNT] = {
     { "Metronome", "BPM | Click", "Precision visual pendulum and ALSA click metronome with tap tempo.", "BPM", {190,18,60}, {255,255,255}, 0, 4, ICON_METRO_METRONOME },
     { "Photos", "Gallery | Frame", "Photo frame and slideshow viewer for JPEG and PNG photos on microSD.", "IMG", {5,150,105}, {255,255,255}, 0, 4, ICON_METRO_PHOTOS },
     { "Art Wall", "100 Paintings", "Curated gallery of the top 100 most famous paintings in art history with clock and slideshow.", "ART", {67,56,202}, {255,255,255}, 0, 4, ICON_METRO_ARTWALL },
-    { "Terminal", "Shell | Root", "Interactive root Linux shell terminal to run commands and control the RP2.", "SH", {22,30,38}, {34,211,102}, 0, 4, ICON_METRO_TERMINAL }
+    { "Terminal", "Shell | Root", "Interactive root Linux shell terminal to run commands and control the RP2.", "SH", {22,30,38}, {34,211,102}, 0, 4, ICON_METRO_TERMINAL },
+    { "Radio", "FM | Web", "Hardware MT6580 FM radio tuner (87.5-108 MHz) with RDS and live worldwide Wi-Fi radio.", "FM", {180,83,9}, {255,255,255}, 0, 4, ICON_METRO_RADIO }
 };
 
-#define GAME_COUNT 17
-static const char *GAME_NAMES[GAME_COUNT] = {
-    "Tetris", "Contra", "Legend of Kage", "Circus Charlie",
-    "Pokemon Emerald", "Super Mario World", "Castlevania: SOTN",
-    "Super Mario Bros.", "Mappy", "Aladdin", "Pokemon Pinball",
-    "Pokemon FireRed", "Mario Pinball Land", "Dragon Ball: Adv. Adv.", "Mega Man X4",
-    "Legend of Mana", "Arc the Lad III"
+#define MAX_GAMES 128
+
+typedef enum {
+    SYS_NES = 0,
+    SYS_SNES,
+    SYS_GBC,
+    SYS_GBA,
+    SYS_PS1,
+    SYS_COUNT
+} GameSys;
+
+typedef struct {
+    const char *badge;
+    const char *tag;
+    const char *core;
+    uint8_t top[3];
+    uint8_t bot[3];
+    uint8_t accent[3];
+} SysStyle;
+
+static const SysStyle SYS_STYLES[SYS_COUNT] = {
+    { "NES",  "NES | 60 FPS",   "/usr/lib/libretro/fceumm_libretro.so",       {112, 22, 34}, { 30,  8, 14}, {244,  86,  96} },
+    { "SNES", "SNES | 60 FPS",  "/usr/lib/libretro/snes9x2005_libretro.so",   { 58, 42,124}, { 18, 14, 44}, {162, 140, 255} },
+    { "GBC",  "GBC | 60 FPS",   "/usr/lib/libretro/gambatte_libretro.so",     {120, 84, 16}, { 38, 26,  8}, {248, 202,  72} },
+    { "GBA",  "GBA | 1x-8x FF", "/usr/lib/libretro/gpsp_libretro.so",         { 46, 44,132}, { 14, 14, 46}, {126, 158, 255} },
+    { "PS1",  "PS1 | 60 FPS",   "/usr/lib/libretro/pcsx_rearmed_libretro.so", { 16, 68,128}, {  8, 22, 46}, { 72, 186, 255} }
 };
-static const char *GAME_TAGS[GAME_COUNT] = {
-    "NES Puzzle | 60 FPS", "NES Action | 60 FPS", "NES Ninja | 60 FPS", "NES Arcade | 60 FPS",
-    "GBA RPG | 1x-8x FF", "SNES Platformer | 60 FPS", "PS1 Metroidvania | 60 FPS",
-    "NES Platformer | 60 FPS", "NES Arcade | 60 FPS", "SNES Action | 60 FPS", "GBC Pinball | 60 FPS",
-    "GBA RPG | 1x-8x FF", "GBA Pinball | 1x-8x FF", "GBA Action | 1x-8x FF", "PS1 Action | 60 FPS",
-    "PS1 Action RPG | 60 FPS", "PS1 Tactical RPG | 2 Discs"
-};
-static const char *GAME_BADGES[GAME_COUNT] = {
-    "NES", "NES", "NES", "NES", "GBA", "SNES", "PS1",
-    "NES", "NES", "SNES", "GBC", "GBA", "GBA", "GBA", "PS1",
-    "PS1", "PS1"
-};
-static const char *GAME_DESCS[GAME_COUNT] = {
-    "Tengen's classic NES Tetris. A/B: Rotate, R2/L2: Speed, HOME: Save/Load Menu.",
-    "Konami's 1988 run-and-gun classic. B: Shoot, Y: Turbo, A: Jump, HOME: Menu.",
-    "Taito's 1986 ninja action classic. B: Sword, A: Shuriken, Up: Leap, HOME: Menu.",
-    "Konami's 1986 circus arcade classic. Jump flaming rings and walk tightropes.",
-    "Hoenn Pokemon RPG on GBA with auto saves and R2/L2 fast-forward (1x-8x).",
-    "Nintendo's 1990 SNES masterpiece. B: Jump, Y: Run, A: Spin Jump, HOME: Menu.",
-    "Konami's 1997 PS1 gothic classic. ARMv7 dynarec + NEON GPU, HOME: Save/Load.",
-    "Nintendo's 1985 Mushroom Kingdom classic. A: Jump, B: Run/Fire, HOME: Menu.",
-    "Namco's 1984 arcade classic. Bounce on trampolines and recover stolen loot.",
-    "Capcom's 1993 SNES Disney platformer through Agrabah and the Cave of Wonders.",
-    "Game Boy Color Pokemon Pinball with Red & Blue tables. L/R: Flippers, A: Launch.",
-    "Kanto Pokemon RPG remake on GBA with auto saves and R2/L2 fast-forward (1x-8x).",
-    "Nintendo's GBA Mario Pinball adventure across Fun Fair, Frosty, and Bowser zones.",
-    "Dimps' classic GBA Dragon Ball beat-em-up following Kid Goku's adventures.",
-    "Capcom's 1997 PS1 action classic starring X and Zero with ARMv7 NEON dynarec.",
-    "Square's watercolor PS1 storybook RPG with Yoko Shimomura's orchestral score.",
-    "Working Designs' 2-disc PS1 tactical RPG. Press HOME to switch Disc 1/2 seamlessly."
-};
+
+typedef struct {
+    char title[96];
+    char stem[96];
+    char path[256];
+    char ext[12];
+    char loc[24];
+    long size_kb;
+    GameSys sys;
+    int multi_disc;
+    uint8_t *cover_rgba;
+    int cover_w;
+    int cover_h;
+    int cover_tried;
+} GameItem;
+
+static GameItem g_games[MAX_GAMES];
+static int g_game_count = 0;
+static int g_games_scanned = 0;
 
 #define GAME_BG_Y 44
 #define GAME_BG_H 404
 
-static uint32_t *g_game_bg_cache[GAME_COUNT] = {
-    NULL, NULL, NULL, NULL, NULL, NULL, NULL,
-    NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL,
-    NULL, NULL
-};
+static uint32_t *g_game_bg_cache = NULL;
+static int g_game_bg_idx = -1;
 static int g_game_bg_theme = -1;
-static int g_game_bg_flip = -1;
 
 static void invalidate_game_bg_cache(void) {
-    for (int i = 0; i < GAME_COUNT; i++) {
-        if (g_game_bg_cache[i]) {
-            free(g_game_bg_cache[i]);
-            g_game_bg_cache[i] = NULL;
-        }
+    if (g_game_bg_cache) {
+        free(g_game_bg_cache);
+        g_game_bg_cache = NULL;
     }
+    g_game_bg_idx = -1;
     g_game_bg_theme = g_theme_idx;
-    g_game_bg_flip = g_game_shot_flip;
 }
 
-static void ensure_game_bg_cached(const Framebuffer *fb, int idx, const uint8_t *src) {
-    if (g_game_bg_theme != g_theme_idx || g_game_bg_flip != g_game_shot_flip) {
+static int game_sys_from_name(const char *name, char *ext_out, size_t ext_sz, int *is_m3u) {
+    *is_m3u = 0;
+    if (has_ext_ci(name, ".nes")) { snprintf(ext_out, ext_sz, "NES"); return SYS_NES; }
+    if (has_ext_ci(name, ".sfc")) { snprintf(ext_out, ext_sz, "SFC"); return SYS_SNES; }
+    if (has_ext_ci(name, ".smc")) { snprintf(ext_out, ext_sz, "SMC"); return SYS_SNES; }
+    if (has_ext_ci(name, ".gbc")) { snprintf(ext_out, ext_sz, "GBC"); return SYS_GBC; }
+    if (has_ext_ci(name, ".gb"))  { snprintf(ext_out, ext_sz, "GB");  return SYS_GBC; }
+    if (has_ext_ci(name, ".gba")) { snprintf(ext_out, ext_sz, "GBA"); return SYS_GBA; }
+    if (has_ext_ci(name, ".m3u")) { snprintf(ext_out, ext_sz, "M3U"); *is_m3u = 1; return SYS_PS1; }
+    if (has_ext_ci(name, ".cue")) { snprintf(ext_out, ext_sz, "CUE"); return SYS_PS1; }
+    if (has_ext_ci(name, ".chd")) { snprintf(ext_out, ext_sz, "CHD"); return SYS_PS1; }
+    if (has_ext_ci(name, ".pbp")) { snprintf(ext_out, ext_sz, "PBP"); return SYS_PS1; }
+    if (has_ext_ci(name, ".iso")) { snprintf(ext_out, ext_sz, "ISO"); return SYS_PS1; }
+    return -1;
+}
+
+static void game_clean_title(const char *filename, char *stem_out, size_t stem_sz, char *title_out, size_t title_sz) {
+    const char *dot = strrchr(filename, '.');
+    size_t slen = dot ? (size_t)(dot - filename) : strlen(filename);
+    if (slen >= stem_sz) slen = stem_sz - 1;
+    memcpy(stem_out, filename, slen);
+    stem_out[slen] = '\0';
+
+    int has_space = 0;
+    for (size_t i = 0; i < slen; i++) {
+        if (stem_out[i] == ' ' || stem_out[i] == '_') { has_space = 1; break; }
+    }
+
+    size_t oi = 0;
+    for (size_t i = 0; i < slen && oi + 2 < title_sz; i++) {
+        unsigned char c = (unsigned char)stem_out[i];
+        if (c == '_') c = ' ';
+        if (c < 32 || c > 126) continue;
+        if (!has_space && i > 0 && c >= 'A' && c <= 'Z' && stem_out[i - 1] >= 'a' && stem_out[i - 1] <= 'z') {
+            title_out[oi++] = ' ';
+        }
+        title_out[oi++] = (char)c;
+    }
+    title_out[oi] = '\0';
+
+    while (oi > 4) {
+        while (oi > 0 && title_out[oi - 1] == ' ') title_out[--oi] = '\0';
+        if (oi > 3 && title_out[oi - 1] == ')') {
+            char *open = strrchr(title_out, '(');
+            if (open && open > title_out + 2) {
+                oi = (size_t)(open - title_out);
+                title_out[oi] = '\0';
+                continue;
+            }
+        }
+        if (oi > 3 && title_out[oi - 1] == ']') {
+            char *open = strrchr(title_out, '[');
+            if (open && open > title_out + 2) {
+                oi = (size_t)(open - title_out);
+                title_out[oi] = '\0';
+                continue;
+            }
+        }
+        break;
+    }
+    while (oi > 0 && title_out[oi - 1] == ' ') title_out[--oi] = '\0';
+    if (oi == 0) snprintf(title_out, title_sz, "%s", stem_out);
+}
+
+static void games_scan_dir(const char *dir, const char *loc_label) {
+    DIR *d = opendir(dir);
+    if (!d) return;
+
+    char skip_names[64][128];
+    int skip_cnt = 0;
+    struct dirent *de;
+    while ((de = readdir(d)) != NULL) {
+        if (de->d_name[0] == '.') continue;
+        if (!has_ext_ci(de->d_name, ".m3u")) continue;
+        char mp[256];
+        snprintf(mp, sizeof(mp), "%s/%s", dir, de->d_name);
+        FILE *mf = fopen(mp, "r");
+        if (!mf) continue;
+        char line[256];
+        while (fgets(line, sizeof(line), mf) && skip_cnt < 64) {
+            size_t l = strlen(line);
+            while (l > 0 && (line[l - 1] == '\n' || line[l - 1] == '\r' || line[l - 1] == ' ')) line[--l] = '\0';
+            if (l == 0 || line[0] == '#') continue;
+            const char *base = strrchr(line, '/');
+            base = base ? (base + 1) : line;
+            snprintf(skip_names[skip_cnt++], sizeof(skip_names[0]), "%s", base);
+        }
+        fclose(mf);
+    }
+
+    rewinddir(d);
+    while ((de = readdir(d)) != NULL && g_game_count < MAX_GAMES) {
+        if (de->d_name[0] == '.') continue;
+        char ext[12];
+        int is_m3u = 0;
+        int sys = game_sys_from_name(de->d_name, ext, sizeof(ext), &is_m3u);
+        if (sys < 0) continue;
+
+        int skipped = 0;
+        for (int s = 0; s < skip_cnt; s++) {
+            if (strcasecmp(skip_names[s], de->d_name) == 0) { skipped = 1; break; }
+        }
+        if (skipped) continue;
+
+        char full[256];
+        snprintf(full, sizeof(full), "%s/%s", dir, de->d_name);
+        struct stat st;
+        if (stat(full, &st) != 0 || !S_ISREG(st.st_mode)) continue;
+
+        char stem[96], title[96];
+        game_clean_title(de->d_name, stem, sizeof(stem), title, sizeof(title));
+
+        int dup = 0;
+        for (int i = 0; i < g_game_count; i++) {
+            if (g_games[i].sys == (GameSys)sys && strcasecmp(g_games[i].stem, stem) == 0) {
+                dup = 1;
+                break;
+            }
+        }
+        if (dup) continue;
+
+        GameItem *g = &g_games[g_game_count];
+        memset(g, 0, sizeof(*g));
+        snprintf(g->title, sizeof(g->title), "%s", title);
+        snprintf(g->stem, sizeof(g->stem), "%s", stem);
+        snprintf(g->path, sizeof(g->path), "%s", full);
+        snprintf(g->ext, sizeof(g->ext), "%s", ext);
+        snprintf(g->loc, sizeof(g->loc), "%s", loc_label);
+        g->size_kb = (long)((st.st_size + 1023) / 1024);
+        g->sys = (GameSys)sys;
+        g->multi_disc = is_m3u;
+        g_game_count++;
+    }
+    closedir(d);
+}
+
+static void games_scan_all(void) {
+    for (int i = 0; i < g_game_count; i++) {
+        if (g_games[i].cover_rgba) {
+            stbi_image_free(g_games[i].cover_rgba);
+            g_games[i].cover_rgba = NULL;
+        }
+    }
+    invalidate_game_bg_cache();
+    g_game_count = 0;
+
+    games_scan_dir("/mnt/sd/Games/NES", "microSD");
+    games_scan_dir("/mnt/sd/Games/SNES", "microSD");
+    games_scan_dir("/mnt/sd/Games/GBC", "microSD");
+    games_scan_dir("/mnt/sd/Games/GBA", "microSD");
+    games_scan_dir("/mnt/sd/Games/PS1", "microSD");
+    games_scan_dir("/mnt/sd/Games", "microSD");
+    games_scan_dir("/mnt/sd/roms/nes", "microSD");
+    games_scan_dir("/mnt/sd/roms/snes", "microSD");
+    games_scan_dir("/mnt/sd/roms/gbc", "microSD");
+    games_scan_dir("/mnt/sd/roms/gba", "microSD");
+    games_scan_dir("/mnt/sd/roms/ps1", "microSD");
+    games_scan_dir("/mnt/sd/roms", "microSD");
+    games_scan_dir("/mnt/internal/roms/nes", "eMMC");
+    games_scan_dir("/mnt/internal/roms/snes", "eMMC");
+    games_scan_dir("/mnt/internal/roms/gbc", "eMMC");
+    games_scan_dir("/mnt/internal/roms/gba", "eMMC");
+    games_scan_dir("/mnt/internal/roms/ps1", "eMMC");
+    games_scan_dir("/usr/share/roms/nes", "Built-in");
+    games_scan_dir("/usr/share/roms/snes", "Built-in");
+    games_scan_dir("/usr/share/roms/gbc", "Built-in");
+    games_scan_dir("/usr/share/roms/gba", "Built-in");
+
+    for (int i = 0; i < g_game_count; i++) {
+        for (int j = i + 1; j < g_game_count; j++) {
+            int cmp = (int)g_games[i].sys - (int)g_games[j].sys;
+            if (cmp == 0) cmp = strcasecmp(g_games[i].title, g_games[j].title);
+            if (cmp > 0) {
+                GameItem tmp = g_games[i];
+                g_games[i] = g_games[j];
+                g_games[j] = tmp;
+            }
+        }
+    }
+    g_games_scanned = 1;
+}
+
+static int try_load_cover_path(GameItem *g, const char *path) {
+    int w = 0, h = 0, comp = 0;
+    unsigned char *pix = stbi_load(path, &w, &h, &comp, 4);
+    if (pix && w > 0 && h > 0) {
+        g->cover_rgba = pix;
+        g->cover_w = w;
+        g->cover_h = h;
+        return 1;
+    }
+    if (pix) stbi_image_free(pix);
+    return 0;
+}
+
+static void ensure_game_cover_loaded(int idx) {
+    if (idx < 0 || idx >= g_game_count) return;
+    GameItem *g = &g_games[idx];
+    if (g->cover_tried) return;
+    g->cover_tried = 1;
+
+    const char *exts[2] = { ".jpg", ".png" };
+    char side[300];
+    const char *dot = strrchr(g->path, '.');
+    size_t base_len = dot ? (size_t)(dot - g->path) : strlen(g->path);
+    for (int e = 0; e < 2; e++) {
+        if (base_len + 5 < sizeof(side)) {
+            memcpy(side, g->path, base_len);
+            snprintf(side + base_len, sizeof(side) - base_len, "%s", exts[e]);
+            if (try_load_cover_path(g, side)) return;
+        }
+    }
+
+    char slug[96];
+    size_t si = 0;
+    for (size_t i = 0; g->stem[i] && si + 1 < sizeof(slug); i++) {
+        unsigned char c = (unsigned char)g->stem[i];
+        if ((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9')) slug[si++] = (char)c;
+        else if (c >= 'A' && c <= 'Z') slug[si++] = (char)(c + 32);
+    }
+    slug[si] = '\0';
+
+    const char *dirs[3] = { "/mnt/sd/Games/Covers", "/mnt/sd/roms/covers", "/mnt/internal/roms/covers" };
+    const char *names[3] = { g->stem, g->title, slug };
+    for (int d = 0; d < 3; d++) {
+        for (int n = 0; n < 3; n++) {
+            if (!names[n][0]) continue;
+            for (int e = 0; e < 2; e++) {
+                char path[300];
+                snprintf(path, sizeof(path), "%s/%s%s", dirs[d], names[n], exts[e]);
+                if (try_load_cover_path(g, path)) return;
+            }
+        }
+    }
+}
+
+static void ensure_game_bg_cached(const Framebuffer *fb, int idx) {
+    if (g_game_bg_theme != g_theme_idx || g_game_bg_idx != idx) {
         invalidate_game_bg_cache();
     }
-    if (g_game_bg_cache[idx]) return;
+    if (g_game_bg_cache) return;
     uint32_t *buf = malloc((size_t)fb->width * (size_t)GAME_BG_H * sizeof(uint32_t));
     if (!buf) return;
     const Theme *th = &THEMES[g_theme_idx];
-    uint32_t sa = (g_theme_idx == 1) ? 196u : 182u;
-    uint32_t inv = 256u - sa;
-    uint32_t bg_r = (uint32_t)th->bg[0] * sa;
-    uint32_t bg_g = (uint32_t)th->bg[1] * sa;
-    uint32_t bg_b = (uint32_t)th->bg[2] * sa;
+    const GameItem *g = &g_games[idx];
 
-    for (int y = 0; y < GAME_BG_H; y++) {
-        int sy = (y * CONTRA_SHOT_H) / GAME_BG_H;
-        const uint8_t *srow = src + (size_t)sy * (size_t)CONTRA_SHOT_W * 4;
-        uint32_t *drow = buf + (size_t)y * (size_t)fb->width;
-        for (int x = 0; x < fb->width; x++) {
-            int sx = (x * CONTRA_SHOT_W) / fb->width;
-            const uint8_t *px = srow + (size_t)sx * 4;
-            uint8_t r = (uint8_t)((bg_r + (uint32_t)px[0] * inv) >> 8);
-            uint8_t g = (uint8_t)((bg_g + (uint32_t)px[1] * inv) >> 8);
-            uint8_t b = (uint8_t)((bg_b + (uint32_t)px[2] * inv) >> 8);
-            drow[x] = pack_rgb(fb, r, g, b);
+    if (g->cover_rgba && g->cover_w > 0 && g->cover_h > 0) {
+        uint32_t sa = (g_theme_idx == 1) ? 204u : 196u;
+        uint32_t inv = 256u - sa;
+        uint32_t bg_r = (uint32_t)th->bg[0] * sa;
+        uint32_t bg_g = (uint32_t)th->bg[1] * sa;
+        uint32_t bg_b = (uint32_t)th->bg[2] * sa;
+        for (int y = 0; y < GAME_BG_H; y++) {
+            int sy = (y * g->cover_h) / GAME_BG_H;
+            const uint8_t *srow = g->cover_rgba + (size_t)sy * (size_t)g->cover_w * 4;
+            uint32_t *drow = buf + (size_t)y * (size_t)fb->width;
+            for (int x = 0; x < fb->width; x++) {
+                int sx = (x * g->cover_w) / fb->width;
+                const uint8_t *px = srow + (size_t)sx * 4;
+                uint8_t r = (uint8_t)((bg_r + (uint32_t)px[0] * inv) >> 8);
+                uint8_t g2 = (uint8_t)((bg_g + (uint32_t)px[1] * inv) >> 8);
+                uint8_t b = (uint8_t)((bg_b + (uint32_t)px[2] * inv) >> 8);
+                drow[x] = pack_rgb(fb, r, g2, b);
+            }
+        }
+    } else {
+        const SysStyle *st = &SYS_STYLES[g->sys];
+        uint32_t sa = (g_theme_idx == 1) ? 228u : 212u;
+        uint32_t inv = 256u - sa;
+        for (int y = 0; y < GAME_BG_H; y++) {
+            int t = (y * 255) / (GAME_BG_H - 1);
+            uint32_t sr = (uint32_t)(st->top[0] + ((st->bot[0] - st->top[0]) * t) / 255);
+            uint32_t sg = (uint32_t)(st->top[1] + ((st->bot[1] - st->top[1]) * t) / 255);
+            uint32_t sb = (uint32_t)(st->top[2] + ((st->bot[2] - st->top[2]) * t) / 255);
+            uint8_t r = (uint8_t)(((uint32_t)th->bg[0] * sa + sr * inv) >> 8);
+            uint8_t g2 = (uint8_t)(((uint32_t)th->bg[1] * sa + sg * inv) >> 8);
+            uint8_t b = (uint8_t)(((uint32_t)th->bg[2] * sa + sb * inv) >> 8);
+            uint32_t col = pack_rgb(fb, r, g2, b);
+            uint32_t *drow = buf + (size_t)y * (size_t)fb->width;
+            for (int x = 0; x < fb->width; x++) drow[x] = col;
         }
     }
-    g_game_bg_cache[idx] = buf;
+    g_game_bg_cache = buf;
+    g_game_bg_idx = idx;
 }
 
-static void fb_blit_game_bg_fast(Framebuffer *fb, int idx, const uint8_t *src) {
+static void fb_blit_game_bg_fast(Framebuffer *fb, int idx) {
     if (fb->headless || !fb->mem) return;
-    ensure_game_bg_cached(fb, idx, src);
-    uint32_t *buf = g_game_bg_cache[idx];
-    if (!buf) return;
+    ensure_game_bg_cached(fb, idx);
+    if (!g_game_bg_cache) return;
     size_t row_bytes = (size_t)fb->width * 4;
     for (int y = 0; y < GAME_BG_H; y++) {
         int py = GAME_BG_Y + y + fb->y_off;
         if (py < 0 || py >= fb->phys_height) continue;
-        memcpy(fb->mem + (size_t)py * (size_t)fb->line_len, buf + (size_t)y * (size_t)fb->width, row_bytes);
+        memcpy(fb->mem + (size_t)py * (size_t)fb->line_len, g_game_bg_cache + (size_t)y * (size_t)fb->width, row_bytes);
     }
 }
 
@@ -180,67 +437,146 @@ static void fb_blit_rgba_scaled_fast(Framebuffer *fb, int dx, int dy, int dw, in
     }
 }
 
+static void draw_game_fallback_card(Framebuffer *fb, const GameItem *g, int cx, int cy, int cw, int ch, int dimmed) {
+    const SysStyle *st = &SYS_STYLES[g->sys];
+    const uint8_t wht[3] = { 244, 248, 255 };
+    const uint8_t blk[3] = { 8, 10, 14 };
+    fb_fill_grad_v(fb, cx, cy, cw, ch, st->top, st->bot);
+
+    for (int gy = cy + 36; gy < cy + ch - 28; gy += 16) {
+        fb_fill_rect_alpha(fb, cx + 10, gy, cw - 20, 1, wht, 16);
+    }
+
+    fb_fill_rect_alpha(fb, cx, cy, cw, 30, blk, 96);
+    fb_fill_rect_rgb(fb, cx, cy + 30, cw, 2, st->accent);
+    fb_draw_hd_text(fb, &FONT_SM, cx + 12, hd_center_y(&FONT_SM, cy, 30), 72, st->badge, st->accent);
+    int ew = hd_text_width(&FONT_XS, g->ext);
+    fb_draw_hd_text(fb, &FONT_XS, cx + cw - ew - 12, hd_center_y(&FONT_XS, cy, 30), ew + 4, g->ext, wht);
+
+    fb_blit_alpha(fb, cx + cw - HD_ICON_SZ - 14, cy + ch - HD_ICON_SZ - 38, HD_ICON_SZ, HD_ICON_SZ, ICON_GAMEPAD, st->accent);
+    fb_draw_hd_wrapped(fb, &FONT_MD, cx + 14, cy + 48, cw - 28, cy + ch - 44, g->title, wht, 0);
+
+    fb_fill_rect_alpha(fb, cx, cy + ch - 28, cw, 28, blk, 110);
+    char meta[48];
+    if (g->multi_disc) snprintf(meta, sizeof(meta), "MULTI-DISC  |  %s", g->loc);
+    else if (g->size_kb >= 1024) snprintf(meta, sizeof(meta), "%.1f MB  |  %s", (double)g->size_kb / 1024.0, g->loc);
+    else snprintf(meta, sizeof(meta), "%ld KB  |  %s", g->size_kb, g->loc);
+    fb_draw_hd_text(fb, &FONT_XS, cx + 12, hd_center_y(&FONT_XS, cy + ch - 28, 28), cw - 24, meta, wht);
+
+    if (dimmed) fb_fill_rect_alpha(fb, cx, cy, cw, ch, blk, 115);
+}
+
 static void draw_games_carousel_frame(Framebuffer *fb, int center_idx, float offset_cards) {
     const Theme *th = &THEMES[g_theme_idx];
-    const uint8_t *gshot1[GAME_COUNT] = {
-        TETRIS_SHOT_1_RGBA, CONTRA_SHOT_1_RGBA, KAGE_SHOT_1_RGBA, CIRCUS_SHOT_1_RGBA,
-        EMERALD_SHOT_1_RGBA, SMW_SHOT_1_RGBA, SOTN_SHOT_1_RGBA,
-        SMB_SHOT_1_RGBA, MAPPY_SHOT_1_RGBA, ALADDIN_SHOT_1_RGBA, PKPIN_SHOT_1_RGBA,
-        FIRERED_SHOT_1_RGBA, MPINBALL_SHOT_1_RGBA, DBAA_SHOT_1_RGBA, MMX4_SHOT_1_RGBA,
-        LOM_SHOT_1_RGBA, ARC3_SHOT_1_RGBA
-    };
-    const uint8_t *gshot2[GAME_COUNT] = {
-        TETRIS_SHOT_2_RGBA, CONTRA_SHOT_2_RGBA, KAGE_SHOT_2_RGBA, CIRCUS_SHOT_2_RGBA,
-        EMERALD_SHOT_2_RGBA, SMW_SHOT_2_RGBA, SOTN_SHOT_2_RGBA,
-        SMB_SHOT_2_RGBA, MAPPY_SHOT_2_RGBA, ALADDIN_SHOT_2_RGBA, PKPIN_SHOT_2_RGBA,
-        FIRERED_SHOT_2_RGBA, MPINBALL_SHOT_2_RGBA, DBAA_SHOT_2_RGBA, MMX4_SHOT_2_RGBA,
-        LOM_SHOT_2_RGBA, ARC3_SHOT_2_RGBA
-    };
-    const uint8_t *bg_src = g_game_shot_flip ? gshot2[center_idx] : gshot1[center_idx];
+    if (!g_games_scanned) games_scan_all();
 
-    draw_ide_chrome(fb, RAIL_GAMES, "L/R: Game   L1/R1: Mod   A: Play   Y: Flip Shot", 1, 0);
-    fb_blit_game_bg_fast(fb, center_idx, bg_src);
+    if (g_game_count == 0) {
+        draw_ide_chrome(fb, RAIL_GAMES, "Y: Rescan microSD   L1/R1: Module", 1, 0);
+        int cx = 54, cy = 88, cw = fb->width - 108, ch = 304;
+        fb_fill_rrect(fb, cx, cy, cw, ch, 12, th->card);
+        fb_draw_rrect(fb, cx, cy, cw, ch, 12, th->border);
+        fb_blit_alpha(fb, fb->width / 2 - HD_ICON_SZ / 2, cy + 24, HD_ICON_SZ, HD_ICON_SZ, ICON_GAMEPAD, th->accent);
+        const char *ttl = "No Games Found";
+        int tw = hd_text_width(&FONT_MD, ttl);
+        fb_draw_hd_text(fb, &FONT_MD, (fb->width - tw) / 2, cy + 60, cw - 32, ttl, th->text);
+        fb_draw_hd_wrapped(fb, &FONT_SM, cx + 26, cy + 96, cw - 52, cy + ch - 18,
+                           "Drag and drop ROM files onto your microSD card:\n\n"
+                           "  Games/NES/    (.nes)\n"
+                           "  Games/SNES/   (.sfc, .smc)\n"
+                           "  Games/GBC/    (.gb, .gbc)\n"
+                           "  Games/GBA/    (.gba)\n"
+                           "  Games/PS1/    (.cue, .m3u, .chd, .pbp)\n\n"
+                           "Optional box art: Games/Covers/<name>.jpg\n"
+                           "Press Y to rescan after adding files.",
+                           th->dim, 0);
+        return;
+    }
 
-    int order[3] = { -1, 1, 0 };
-    for (int oi = 0; oi < 3; oi++) {
-        int rel = order[oi];
-        int idx = (center_idx + rel + GAME_COUNT) % GAME_COUNT;
+    if (center_idx < 0 || center_idx >= g_game_count) center_idx = 0;
+    ensure_game_cover_loaded(center_idx);
+    draw_ide_chrome(fb, RAIL_GAMES, "L/R: Game   L1/R1: Mod   A: Play   Y: Rescan", 1, 0);
+    fb_blit_game_bg_fast(fb, center_idx);
+
+    int rels[3] = { -1, 1, 0 };
+    int rel_cnt = (g_game_count >= 3) ? 3 : g_game_count;
+    if (g_game_count == 1) rels[0] = 0;
+    else if (g_game_count == 2) { rels[0] = 1; rels[1] = 0; }
+
+    for (int oi = 0; oi < rel_cnt; oi++) {
+        int rel = rels[oi];
+        int idx = (center_idx + rel + g_game_count) % g_game_count;
+        ensure_game_cover_loaded(idx);
+        const GameItem *g = &g_games[idx];
         float pos = (float)rel + offset_cards;
         float dist = fabsf(pos);
         float sc = 1.0f - 0.18f * (dist > 1.0f ? 1.0f : dist);
-        int cw = (int)(276.0f * sc);
-        int ch = (int)(206.0f * sc);
-        int cx = fb->width / 2 + (int)(pos * 292.0f) - cw / 2;
+        int ch = (int)(208.0f * sc);
+        int cw = (int)(240.0f * sc);
+        if (g->cover_rgba) {
+            cw = (int)((float)ch * ((float)g->cover_w / (float)g->cover_h) + 0.5f);
+            if (cw > (int)(276.0f * sc)) cw = (int)(276.0f * sc);
+            if (cw < (int)(124.0f * sc)) cw = (int)(124.0f * sc);
+        }
+        int cx = fb->width / 2 + (int)(pos * 280.0f) - cw / 2;
         int cy = 162 - ch / 2;
         uint32_t dim_256 = (dist < 0.25f) ? 256u : 136u;
-        const uint8_t *main_img = g_game_shot_flip ? gshot2[idx] : gshot1[idx];
 
-        fb_blit_rgba_scaled_fast(fb, cx, cy, cw, ch, main_img, CONTRA_SHOT_W, CONTRA_SHOT_H, dim_256);
+        if (rel == 0 && fabsf(offset_cards) < 0.18f) {
+            fb_fill_rect_alpha(fb, cx + 6, cy + 6, cw, ch, th->bg, 150);
+        }
+        if (g->cover_rgba) {
+            fb_blit_rgba_scaled_fast(fb, cx, cy, cw, ch, g->cover_rgba, g->cover_w, g->cover_h, dim_256);
+        } else {
+            draw_game_fallback_card(fb, g, cx, cy, cw, ch, dim_256 < 255u);
+        }
         fb_draw_rrect(fb, cx - 2, cy - 2, cw + 4, ch + 4, 0, rel == 0 ? th->accent : th->border);
         if (rel == 0 && fabsf(offset_cards) < 0.18f) {
             fb_draw_rrect(fb, cx - 1, cy - 1, cw + 2, ch + 2, 0, th->accent);
-            char tag[24];
-            snprintf(tag, sizeof(tag), "%02d | %s", idx + 1, GAME_BADGES[idx]);
-            fb_fill_rect_rgb(fb, cx + 8, cy + 8, 72, 20, th->bg);
-            fb_draw_rrect(fb, cx + 8, cy + 8, 72, 20, 0, th->accent);
-            fb_draw_hd_text(fb, &FONT_XS, cx + 14, hd_center_y(&FONT_XS, cy + 8, 20), 62, tag, th->accent);
         }
     }
 
-    int dot_total = (GAME_COUNT - 1) * 20 + 28;
+    int vis_dots = g_game_count < 16 ? g_game_count : 16;
+    int dot_start = 0;
+    if (g_game_count > vis_dots) {
+        dot_start = center_idx - vis_dots / 2;
+        if (dot_start < 0) dot_start = 0;
+        if (dot_start + vis_dots > g_game_count) dot_start = g_game_count - vis_dots;
+    }
+    int dot_total = (vis_dots - 1) * 20 + 28;
     int dx = (fb->width - dot_total) / 2;
-    for (int i = 0; i < GAME_COUNT; i++) {
-        int dw = (i == center_idx) ? 28 : 14;
-        fb_fill_rect_rgb(fb, dx, 278, dw, 3, (i == center_idx) ? th->accent : th->border);
+    for (int i = 0; i < vis_dots; i++) {
+        int gi = dot_start + i;
+        int dw = (gi == center_idx) ? 28 : 14;
+        fb_fill_rect_rgb(fb, dx, 278, dw, 3, (gi == center_idx) ? th->accent : th->border);
         dx += dw + 6;
     }
 
+    const GameItem *cg = &g_games[center_idx];
+    const SysStyle *cs = &SYS_STYLES[cg->sys];
     int mx = 18, mw = fb->width - 36, my = 294, mh = 138;
     fb_fill_rect_rgb(fb, mx, my, mw, mh, th->panel);
     fb_draw_rrect(fb, mx, my, mw, mh, 0, th->border);
-    fb_draw_hd_text(fb, &FONT_LG, mx + 14, my + 8, mw - 140, GAME_NAMES[center_idx], th->text);
-    fb_draw_hd_text(fb, &FONT_SM, mx + 14, my + 36, mw - 140, GAME_TAGS[center_idx], th->accent);
-    fb_draw_hd_wrapped(fb, &FONT_MD, mx + 14, my + 58, mw - 134, my + mh - 6, GAME_DESCS[center_idx], th->dim, 0);
+    fb_draw_hd_text(fb, &FONT_LG, mx + 14, my + 8, mw - 140, cg->title, th->text);
+    char gtag[64];
+    snprintf(gtag, sizeof(gtag), "%s  |  %s", cg->multi_disc ? "PS1 | Multi-Disc" : cs->tag, cg->loc);
+    fb_draw_hd_text(fb, &FONT_SM, mx + 14, my + 36, mw - 140, gtag, th->accent);
+
+    char gdesc[256];
+    if (cg->multi_disc) {
+        snprintf(gdesc, sizeof(gdesc), "Multi-disc PlayStation image (.m3u). Press HOME during gameplay to switch discs, save state, or load state.");
+    } else if (cg->size_kb >= 1024) {
+        snprintf(gdesc, sizeof(gdesc), "%s ROM (%.1f MB, .%s). Press R2/L2 for 1x-8x speed and HOME for Save/Load State menu.", cs->badge, (double)cg->size_kb / 1024.0, cg->ext);
+    } else {
+        snprintf(gdesc, sizeof(gdesc), "%s ROM (%ld KB, .%s). Press R2/L2 for 1x-8x speed and HOME for Save/Load State menu.", cs->badge, cg->size_kb, cg->ext);
+    }
+    fb_draw_hd_wrapped(fb, &FONT_MD, mx + 14, my + 58, mw - 134, my + mh - 6, gdesc, th->dim, 0);
+
+    char tag[24];
+    snprintf(tag, sizeof(tag), "%02d | %s", center_idx + 1, cs->badge);
+    fb_fill_rect_rgb(fb, mx + mw - 114, my + 12, 98, 24, th->card);
+    fb_draw_rrect(fb, mx + mw - 114, my + 12, 98, 24, 0, th->accent);
+    int tw = hd_text_width(&FONT_XS, tag);
+    fb_draw_hd_text(fb, &FONT_XS, mx + mw - 114 + (98 - tw) / 2, hd_center_y(&FONT_XS, my + 12, 24), 90, tag, th->accent);
 
     fb_fill_rect_rgb(fb, mx + mw - 114, my + 50, 98, 36, th->accent);
     fb_draw_hd_text(fb, &FONT_SM, mx + mw - 100, hd_center_y(&FONT_SM, my + 50, 36), 76, "[A] PLAY", th->bg);
@@ -264,14 +600,14 @@ static void draw_apps_metro_grid(Framebuffer *fb, int cursor) {
     const Theme *th = &THEMES[g_theme_idx];
     draw_ide_chrome(fb, RAIL_APPS, "D-Pad: Select App   A: Open   L1/R1: Module", 1, 0);
 
-    int pad_x = 14, pad_y = 52, gap = 7;
-    int col_w = (fb->width - pad_x * 2 - gap * 4) / 5;
-    int row_h = 102;
+    int pad_x = 14, pad_y = 50, gap = 6;
+    int col_w = (fb->width - pad_x * 2 - gap * 3) / 4;
+    int row_h = 77;
 
     for (int i = 0; i < METRO_APP_COUNT; i++) {
         const MetroApp *a = &METRO_APPS[i];
-        int r = i / 5;
-        int c = i % 5;
+        int r = i / 4;
+        int c = i % 4;
         int span = 1;
 
         int x = pad_x + c * (col_w + gap);
@@ -287,17 +623,17 @@ static void draw_apps_metro_grid(Framebuffer *fb, int cursor) {
         }
 
         if (a->kind == 1) {
-            fb_blit_rgba(fb, x + 9, y + 9, GOOGLE_LOGO_28_W, GOOGLE_LOGO_28_H, GOOGLE_LOGO_28_RGBA);
+            fb_blit_rgba(fb, x + 9, y + 7, GOOGLE_LOGO_28_W, GOOGLE_LOGO_28_H, GOOGLE_LOGO_28_RGBA);
         } else if (a->kind == 2) {
-            fb_blit_rgba(fb, x + 9, y + 11, YT_LOGO_28_W, YT_LOGO_28_H, YT_LOGO_28_RGBA);
+            fb_blit_rgba(fb, x + 9, y + 9, YT_LOGO_28_W, YT_LOGO_28_H, YT_LOGO_28_RGBA);
         } else if (a->kind == 3 && a->mask) {
-            fb_blit_alpha(fb, x + 10, y + 10, HD_ICON_SZ, HD_ICON_SZ, a->mask, a->fg);
+            fb_blit_alpha(fb, x + 10, y + 8, HD_ICON_SZ, HD_ICON_SZ, a->mask, a->fg);
         } else if (a->kind == 4 && a->mask) {
-            fb_blit_alpha(fb, x + 9, y + 9, APP_ICON_SZ, APP_ICON_SZ, a->mask, a->fg);
+            fb_blit_alpha(fb, x + 9, y + 7, APP_ICON_SZ, APP_ICON_SZ, a->mask, a->fg);
         }
 
-        fb_draw_hd_text(fb, &FONT_SM, x + 10, y + row_h - 38, w - 16, a->title, a->fg);
-        fb_draw_hd_text(fb, &FONT_XS, x + 10, y + row_h - 19, w - 16, a->sub, a->fg);
+        fb_draw_hd_text(fb, &FONT_SM, x + 10, y + row_h - 36, w - 16, a->title, a->fg);
+        fb_draw_hd_text(fb, &FONT_XS, x + 10, y + row_h - 18, w - 16, a->sub, a->fg);
     }
 
     int iy = 382;
@@ -397,9 +733,9 @@ static int build_search_hits(SearchHit out[6]) {
         lq[i] = (ch >= 'A' && ch <= 'Z') ? (char)(ch + 32) : ch;
     }
 
-    for (int i = 0; i < GAME_COUNT && n < 6; i++) {
-        if (!ql || strcasestr(GAME_NAMES[i], lq)) {
-            out[n++] = (SearchHit){ RAIL_GAMES, i, "GAMES", GAME_NAMES[i] };
+    for (int i = 0; i < g_game_count && n < 6; i++) {
+        if (!ql || strcasestr(g_games[i].title, lq) || strcasestr(SYS_STYLES[g_games[i].sys].badge, lq)) {
+            out[n++] = (SearchHit){ RAIL_GAMES, i, "GAMES", g_games[i].title };
         }
     }
     for (int i = 0; i < METRO_APP_COUNT && n < 6; i++) {
@@ -464,7 +800,7 @@ static void draw_universal_search(Framebuffer *fb) {
 
 static void draw_models_modal(Framebuffer *fb) {
     const Theme *th = &THEMES[g_theme_idx];
-    draw_ide_chrome(fb, RAIL_AI, "U/D: Select Model   A: Activate   Y: Rescan   B: Back", 1, 0);
+    draw_ide_chrome(fb, RAIL_AI, "U/D: Select Model   A: Activate   X: Rescan   B: Back", 1, 0);
 
     int mx = 40, mw = fb->width - 80;
     fb_fill_rect_rgb(fb, mx, 54, mw, 376, th->panel);
@@ -473,7 +809,9 @@ static void draw_models_modal(Framebuffer *fb) {
     fb_fill_rect_rgb(fb, mx + 16, 96, mw - 32, 1, th->border);
 
     if (g_model_count == 0) {
-        fb_draw_hd_text(fb, &FONT_SM, mx + 16, 118, mw - 32, "No models found in /mnt/internal/models or /mnt/sd/rp2os/models.", th->warn);
+        fb_draw_hd_wrapped(fb, &FONT_SM, mx + 16, 118, mw - 32, 320,
+                           "No local LLM models found.\n\nCopy .rp2m or .gguf model files into Models/ on your microSD card, then press X to rescan.",
+                           th->warn, 0);
         return;
     }
 
@@ -516,7 +854,7 @@ static void draw_new_app_subview(Framebuffer *fb, SubView sub) {
             int tw = hd_text_width(&FONT_MD, ttl);
             fb_draw_hd_text(fb, &FONT_MD, (fb->width - tw) / 2, cy + 74, cw - 32, ttl, th->text);
             fb_draw_hd_wrapped(fb, &FONT_SM, cx + 28, cy + 110, cw - 56, cy + ch - 14,
-                               "Copy MP4, MKV, AVI, or MOV videos to /mnt/sd/media or /mnt/sd/Movies, then press Y to rescan.\n\nPush over USB:\n./scripts/push_sd.sh clip.mp4 media/clip.mp4",
+                               "Drag and drop MP4, MKV, AVI, or MOV videos into Videos/ on your microSD card, then press Y to rescan.\n\nPush over USB:\n./scripts/push_sd.sh clip.mp4 Videos/clip.mp4",
                                th->dim, 0);
         } else {
             int start = page * 6;
@@ -583,7 +921,7 @@ static void draw_new_app_subview(Framebuffer *fb, SubView sub) {
             int tw = hd_text_width(&FONT_MD, ttl);
             fb_draw_hd_text(fb, &FONT_MD, (fb->width - tw) / 2, cy + 74, cw - 32, ttl, th->text);
             fb_draw_hd_wrapped(fb, &FONT_SM, cx + 28, cy + 110, cw - 56, cy + ch - 14,
-                               "Copy MP3, WAV, FLAC, OGG, or M4A tracks to /mnt/sd/Music, then press Y to rescan.\n\nPush over USB:\n./scripts/push_sd.sh song.mp3 Music/song.mp3",
+                               "Drag and drop MP3, WAV, FLAC, OGG, or M4A tracks into Music/ on your microSD card, then press Y to rescan.\n\nPush over USB:\n./scripts/push_sd.sh song.mp3 Music/song.mp3",
                                th->dim, 0);
         } else {
             char mhdr[80];
@@ -1478,7 +1816,7 @@ static void draw_new_app_subview(Framebuffer *fb, SubView sub) {
             int tw = hd_text_width(&FONT_MD, ttl);
             fb_draw_hd_text(fb, &FONT_MD, (fb->width - tw) / 2, cy + 74, cw - 32, ttl, th->text);
             fb_draw_hd_wrapped(fb, &FONT_SM, cx + 28, cy + 110, cw - 56, cy + ch - 14,
-                               "Copy JPG or PNG photos to /mnt/sd/Photos or /mnt/internal/photos, then press Y to rescan.\n\nPush over USB:\n./scripts/push_sd.sh pic.jpg Photos/pic.jpg",
+                               "Drag and drop JPG or PNG photos into Photos/ on your microSD card, then press Y to rescan.\n\nPush over USB:\n./scripts/push_sd.sh pic.jpg Photos/pic.jpg",
                                th->dim, 0);
         }
     } else if (sub == SUB_ARTWALL) {
@@ -1611,6 +1949,8 @@ static void draw_new_app_subview(Framebuffer *fb, SubView sub) {
                 fb_draw_hd_text(fb, &FONT_XS, mx + 24, ry + 21, mw - 50, TERM_PRESETS[idx].cmd, t_dim);
             }
         }
+    } else if (sub == SUB_RADIO) {
+        draw_radio_subview(fb);
     }
 }
 

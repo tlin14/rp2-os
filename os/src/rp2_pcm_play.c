@@ -277,19 +277,27 @@ int main(int argc, char **argv) {
 
     void *lib = dlopen("/usr/lib/libasound.so.2", RTLD_LAZY);
     if (!lib) lib = dlopen("libasound.so.2", RTLD_LAZY);
-    if (!lib) return 1;
 
-    int (*p_open)(void **, const char *, int, int) = dlsym(lib, "snd_pcm_open");
-    int (*p_set)(void *, int, int, unsigned int, unsigned int, int, unsigned int) = dlsym(lib, "snd_pcm_set_params");
-    long (*p_writei)(void *, const void *, unsigned long) = dlsym(lib, "snd_pcm_writei");
-    int (*p_recover)(void *, int, int) = dlsym(lib, "snd_pcm_recover");
-    int (*p_drain)(void *) = dlsym(lib, "snd_pcm_drain");
-    int (*p_close)(void *) = dlsym(lib, "snd_pcm_close");
-    if (!p_open || !p_set || !p_writei || !p_recover || !p_close) return 2;
+    int (*p_open)(void **, const char *, int, int) = lib ? dlsym(lib, "snd_pcm_open") : NULL;
+    int (*p_set)(void *, int, int, unsigned int, unsigned int, int, unsigned int) = lib ? dlsym(lib, "snd_pcm_set_params") : NULL;
+    long (*p_writei)(void *, const void *, unsigned long) = lib ? dlsym(lib, "snd_pcm_writei") : NULL;
+    int (*p_recover)(void *, int, int) = lib ? dlsym(lib, "snd_pcm_recover") : NULL;
+    int (*p_drain)(void *) = lib ? dlsym(lib, "snd_pcm_drain") : NULL;
+    int (*p_close)(void *) = lib ? dlsym(lib, "snd_pcm_close") : NULL;
 
     void *pcm = NULL;
-    if (p_open(&pcm, "hw:0,0", 0, 0) != 0) return 3;
-    if (p_set(pcm, 2, 3, 2, rate, 1, 60000) != 0) { p_close(pcm); return 4; }
+    if (p_open && p_set && p_writei && p_recover && p_close) {
+        if (p_open(&pcm, "hw:0,0", 0, 0) == 0) {
+            if (p_set(pcm, 2, 3, 2, rate, 1, 60000) != 0) {
+                p_close(pcm);
+                pcm = NULL;
+            }
+        }
+    }
+    if (!pcm && !viz) {
+        if (lib) dlclose(lib);
+        return 3;
+    }
 
     int16_t buf[1024];
     int16_t vring[VIZ_WAVE];
@@ -391,17 +399,22 @@ int main(int argc, char **argv) {
             buf[i] = (int16_t)(((int32_t)buf[i] * gain) >> 8);
         }
 
-        size_t off = 0;
-        while (off < frames) {
-            long w = p_writei(pcm, buf + off * 2, (unsigned long)(frames - off));
-            if (w < 0) {
-                if (p_recover(pcm, (int)w, 1) < 0) break;
-            } else if (w == 0) {
-                break;
-            } else {
-                off += (size_t)w;
-                total_frames += (uint32_t)w;
+        if (pcm) {
+            size_t off = 0;
+            while (off < frames) {
+                long w = p_writei(pcm, buf + off * 2, (unsigned long)(frames - off));
+                if (w < 0) {
+                    if (p_recover(pcm, (int)w, 1) < 0) break;
+                } else if (w == 0) {
+                    break;
+                } else {
+                    off += (size_t)w;
+                    total_frames += (uint32_t)w;
+                }
             }
+        } else {
+            total_frames += (uint32_t)frames;
+            usleep((useconds_t)((frames * 1000000u) / rate));
         }
     }
 
@@ -410,8 +423,10 @@ int main(int argc, char **argv) {
         munmap(viz, sizeof(AudioViz));
     }
     if (vfd >= 0) close(vfd);
-    if (p_drain) p_drain(pcm);
-    p_close(pcm);
-    dlclose(lib);
+    if (pcm) {
+        if (p_drain) p_drain(pcm);
+        p_close(pcm);
+    }
+    if (lib) dlclose(lib);
     return 0;
 }

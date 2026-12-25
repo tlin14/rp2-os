@@ -1,10 +1,30 @@
 #!/usr/bin/env python3
 import math
+import os
 import sys
 from PIL import Image, ImageDraw, ImageFont
 
-FONT_MED = "/Users/tiwen/Library/Fonts/JetBrainsMono-Medium.ttf"
-FONT_BOLD = "/Users/tiwen/Library/Fonts/JetBrainsMono-SemiBold.ttf"
+def find_font(candidates):
+    for p in candidates:
+        ep = os.path.expanduser(p)
+        if os.path.exists(ep):
+            return ep
+    raise FileNotFoundError(f"Font not found in: {candidates}")
+
+FONT_MED = find_font([
+    os.environ.get("POCKETOS_FONT_MED", ""),
+    "~/Library/Fonts/JetBrainsMono-Medium.ttf",
+    "/Library/Fonts/JetBrainsMono-Medium.ttf",
+    "/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf",
+    "/System/Library/Fonts/Menlo.ttc",
+])
+FONT_BOLD = find_font([
+    os.environ.get("POCKETOS_FONT_BOLD", ""),
+    "~/Library/Fonts/JetBrainsMono-SemiBold.ttf",
+    "/Library/Fonts/JetBrainsMono-SemiBold.ttf",
+    "/usr/share/fonts/truetype/dejavu/DejaVuSansMono-Bold.ttf",
+    "/System/Library/Fonts/Menlo.ttc",
+])
 LOGO_PATH = sys.argv[1]
 OUT_LOGO_H = sys.argv[2]
 OUT_FONT_H = sys.argv[3]
