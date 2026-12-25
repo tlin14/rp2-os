@@ -156,7 +156,7 @@ The entire PocketOS shell compiles into a single static ARMv7 C binary (`/usr/bi
 - **Dynamic microSD discovery:** Scans `Models/`, `Games/`, `Videos/`, `Music/`, and `Photos/` on boot and on rescan (`Y`). Deduplicates `.m3u` disc sets and loads user covers or renders console-styled fallback cards.
 - **Dual-tier web engine:** Runs WebKitGTK 2.46 inside an Alpine ARMv7 chroot (`build/browser.ext4` with `Xvfb`, `XTest`, and `os/src/rp2_browser.c`). Falls back automatically to `netsurf-fb` (NetSurf 3.11) and a native HTML reader.
 - **Media and web apps:** Includes Google, YouTube (`ffmpeg` pipe), Video (covers), Music (6 FFT visualizers), Radio (MT6580 FM and Wi-Fi), and Email (IMAPS).
-- **Reading and utility apps:** Includes Bible (`RP2B` 66-book binary, 71 engravings, 3D page flip) and Art Wall (100 works). Also includes Weather, World Clock, Metronome, Photos, ChatGPT, Files, Game of Life, and Terminal.
+- **Reading and utility apps:** Includes Bible (`RP2B` 66-book binary, 71 engravings, 3D page flip) and Art Wall (100 works). Also includes Weather, World Clock, Metronome, Photos, Files, Game of Life, and Terminal.
 
 ## Build System and QEMU Simulator
 

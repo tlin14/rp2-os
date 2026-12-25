@@ -6,7 +6,7 @@
 
 *Built exclusively with **Google Gemini Neon**.*
 
-PocketOS replaces slow Android 6 completely. Your handheld boots straight into a fast, focused interface with offline AI, five retro consoles, and 16 native apps.
+PocketOS replaces slow Android 6 completely. Your handheld boots straight into a fast, focused interface with offline AI, five retro consoles, and 15 native apps.
 
 ![PocketOS v0.9 Feature Tour](docs/media/pocketos-demo.gif)
 
@@ -43,18 +43,18 @@ Drop your games onto the microSD card and jump straight into gameplay with no co
 
 ---
 
-## 16 Native Apps Built for a Handheld
+## 15 Native Apps Built for a Handheld
 
-PocketOS ships with 16 purpose-built native apps designed for gamepad controls and a 4:3 pocket screen.
+PocketOS ships with 15 purpose-built native apps designed for gamepad controls and a 4:3 pocket screen.
 
-![PocketOS 16 Native Apps Showcase](docs/media/apps-showcase.png)
+![PocketOS 15 Native Apps Showcase](docs/media/apps-showcase.png)
 
 - **Google & Modern Web:** Search the web, read Discover news, view Knowledge Cards, and open live web pages.
 - **YouTube & Local Video:** Search and watch YouTube or browse your own movies in a cover gallery.
 - **Music & Live Visualizers:** Play MP3, FLAC, WAV, OGG, and M4A tracks with 6 full-screen music visualizers.
 - **Native FM & Web Radio:** Tune over-the-air FM radio (87.5 to 108 MHz with station info) or stream worldwide internet stations.
 - **Illustrated Bible & Art Wall:** Read all 66 books offline with 71 classic engravings and 3D page flips. Display 100 famous paintings with a desk clock.
-- **Daily Tools:** Live Weather, World Clock, Metronome, Photos, Email, ChatGPT, Files, Game of Life, and Terminal.
+- **Daily Tools:** Live Weather, World Clock, Metronome, Photos, Email, Files, Game of Life, and Terminal.
 - **Daily Carry Ready:** Instant Dark and Light themes, Wi-Fi, Bluetooth headphones and controllers, TV output, fast charging, and deep sleep.
 
 ---

@@ -14,25 +14,6 @@ def finish(img):
     return img.resize((SZ, SZ), Image.Resampling.LANCZOS)
 
 
-def draw_chatgpt():
-    img = new_canvas()
-    d = ImageDraw.Draw(img)
-    cx, cy = W / 2.0, W / 2.0
-    r_outer = W * 0.25
-    ring_r = W * 0.205
-    lw = int(W * 0.068)
-    for k in range(6):
-        ang = math.radians(k * 60 - 30)
-        px = cx + math.cos(ang) * ring_r
-        py = cy + math.sin(ang) * ring_r
-        box = [px - r_outer, py - r_outer, px + r_outer, py + r_outer]
-        d.ellipse(box, outline=255, width=lw)
-    inner = W * 0.135
-    d.ellipse([cx - inner, cy - inner, cx + inner, cy + inner], fill=0)
-    d.ellipse([cx - inner, cy - inner, cx + inner, cy + inner], outline=255, width=max(4, lw - 2))
-    return finish(img)
-
-
 def draw_video():
     img = new_canvas()
     d = ImageDraw.Draw(img)
@@ -164,7 +145,6 @@ def emit_mask(f, name, img):
 
 def main():
     icons = [
-        ("ICON_METRO_CHATGPT", draw_chatgpt()),
         ("ICON_METRO_VIDEO", draw_video()),
         ("ICON_METRO_MUSIC", draw_music()),
         ("ICON_METRO_EMAIL", draw_email()),

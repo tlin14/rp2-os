@@ -157,7 +157,6 @@ typedef enum {
     SUB_YOUTUBE,
     SUB_GOOGLE,
     SUB_FILES,
-    SUB_CHATGPT,
     SUB_VIDEO,
     SUB_MUSIC,
     SUB_EMAIL,
@@ -178,8 +177,6 @@ typedef enum {
     OSK_WIFI_PASS,
     OSK_YT_SEARCH,
     OSK_GOOGLE,
-    OSK_CHATGPT,
-    OSK_CHATGPT_KEY,
     OSK_WEATHER_CITY,
     OSK_MAIL_EMAIL,
     OSK_MAIL_PASS,
@@ -393,7 +390,7 @@ static void start_osk_llm_sug(const char *prompt) {
     g_osk_llm_cnt = 0;
     g_sgen_len = 0;
     g_sgen_buf[0] = '\0';
-    if (g_osk_mode == OSK_WIFI_PASS || g_osk_mode == OSK_CHATGPT_KEY) return;
+    if (g_osk_mode == OSK_WIFI_PASS) return;
     if (!prompt || strlen(prompt) < 2) return;
     if (access(RP2LLM_BIN, X_OK) != 0 || g_model_count == 0) return;
 
@@ -603,7 +600,7 @@ static void get_osk_suggestions(const char *prompt, const char *out[3]) {
         out[2] = "imap.fastmail.com:993";
         return;
     }
-    if (g_osk_mode == OSK_MAIL_PASS || g_osk_mode == OSK_WIFI_PASS || g_osk_mode == OSK_CHATGPT_KEY) {
+    if (g_osk_mode == OSK_MAIL_PASS || g_osk_mode == OSK_WIFI_PASS) {
         out[0] = "abc";
         out[1] = "ABC";
         out[2] = "!@#";
@@ -711,7 +708,7 @@ static void apply_osk_suggestion(const char *word) {
         snprintf(g_custom_prompt, sizeof(g_custom_prompt), "%s", word);
         return;
     }
-    if (g_osk_mode == OSK_MAIL_PASS || g_osk_mode == OSK_WIFI_PASS || g_osk_mode == OSK_CHATGPT_KEY) {
+    if (g_osk_mode == OSK_MAIL_PASS || g_osk_mode == OSK_WIFI_PASS) {
         if (strcmp(word, "abc") == 0) g_osk_layer = 0;
         else if (strcmp(word, "ABC") == 0) g_osk_layer = 1;
         else if (strcmp(word, "!@#") == 0) g_osk_layer = 2;
@@ -4244,6 +4241,42 @@ int main(int argc, char **argv) {
         } else if (strcmp(argv[2], "bootspark") == 0) {
             if (argc >= 5) g_theme_idx = atoi(argv[4]) ? 1 : 0;
             draw_rainbow_boot_frame(&fb, 48, 96);
+        } else if (strcmp(argv[2], "games_anim") == 0) {
+            games_scan_all();
+            int steps = (argc >= 5) ? atoi(argv[4]) : 16;
+            if (steps < 4) steps = 4;
+            if (steps > 40) steps = 40;
+            int fno = 0;
+            for (int gi = 0; gi < g_game_count; gi++) {
+                for (int s = 0; s < steps; s++) {
+                    if (s == 0) {
+                        draw_games_carousel_frame(&fb, gi, 0.0f);
+                    } else {
+                        float t = (float)s / (float)steps;
+                        float inv = 1.0f - t;
+                        float ease = 1.0f - inv * inv * inv;
+                        int next_idx = (gi + 1) % g_game_count;
+                        draw_games_carousel_frame(&fb, next_idx, 1.0f - ease);
+                    }
+                    char fpath[256];
+                    snprintf(fpath, sizeof(fpath), "%s/f_%04d.ppm", argv[3], fno++);
+                    FILE *of = fopen(fpath, "wb");
+                    if (of) {
+                        fprintf(of, "P6\n640 480\n255\n");
+                        for (int y = 0; y < 480; y++) {
+                            const uint32_t *row = (const uint32_t *)(fb.mem + (size_t)y * (size_t)fb.line_len);
+                            for (int x = 0; x < 640; x++) {
+                                uint32_t p = row[x];
+                                uint8_t rgb[3] = { (uint8_t)(p & 0xFF), (uint8_t)((p >> 8) & 0xFF), (uint8_t)((p >> 16) & 0xFF) };
+                                fwrite(rgb, 1, 3, of);
+                            }
+                        }
+                        fclose(of);
+                    }
+                }
+            }
+            free(fb.mem);
+            return 0;
         } else if (strcmp(argv[2], "apps") == 0) {
             int cur = (argc >= 5) ? atoi(argv[4]) : 5;
             if (cur < 0 || cur >= METRO_APP_COUNT) cur = 5;
@@ -4399,8 +4432,6 @@ int main(int argc, char **argv) {
 
         if (sub == SUB_AI_OSK) {
             const char *osk_title = (g_osk_mode == OSK_GOOGLE) ? "GOOGLE SEARCH" :
-                                    (g_osk_mode == OSK_CHATGPT) ? "CHATGPT PROMPT" :
-                                    (g_osk_mode == OSK_CHATGPT_KEY) ? "CHATGPT API KEY" :
                                     (g_osk_mode == OSK_YT_SEARCH) ? "YOUTUBE SEARCH" :
                                     (g_osk_mode == OSK_WEATHER_CITY) ? "WEATHER CITY" :
                                     (g_osk_mode == OSK_MAIL_EMAIL) ? "EMAIL ADDRESS" :
@@ -4763,7 +4794,7 @@ int main(int argc, char **argv) {
             draw_universal_search(&fb);
         } else if (sub == SUB_MODELS) {
             draw_models_modal(&fb);
-        } else if (sub >= SUB_CHATGPT && sub <= SUB_RADIO) {
+        } else if (sub >= SUB_VIDEO && sub <= SUB_RADIO) {
             draw_new_app_subview(&fb, sub);
         } else if (rail == RAIL_AI) {
             draw_ide_chrome(&fb, RAIL_AI,
@@ -4822,7 +4853,6 @@ int main(int argc, char **argv) {
                 sub = (g_osk_mode == OSK_WIFI_PASS) ? SUB_WIFI :
                       (g_osk_mode == OSK_YT_SEARCH) ? SUB_YOUTUBE :
                       (g_osk_mode == OSK_GOOGLE) ? SUB_GOOGLE :
-                      (g_osk_mode == OSK_CHATGPT || g_osk_mode == OSK_CHATGPT_KEY) ? SUB_CHATGPT :
                       (g_osk_mode == OSK_MAIL_EMAIL || g_osk_mode == OSK_MAIL_PASS || g_osk_mode == OSK_MAIL_SERVER) ? SUB_EMAIL :
                       (g_osk_mode == OSK_TERM) ? SUB_TERMINAL :
                       (g_osk_mode == OSK_CLOCK_CITY) ? SUB_CLOCK :
@@ -4979,7 +5009,6 @@ int main(int argc, char **argv) {
                     sub = (g_osk_mode == OSK_WIFI_PASS) ? SUB_WIFI :
                           (g_osk_mode == OSK_YT_SEARCH) ? SUB_YOUTUBE :
                           (g_osk_mode == OSK_GOOGLE) ? SUB_GOOGLE :
-                          (g_osk_mode == OSK_CHATGPT || g_osk_mode == OSK_CHATGPT_KEY) ? SUB_CHATGPT :
                           (g_osk_mode == OSK_MAIL_EMAIL || g_osk_mode == OSK_MAIL_PASS || g_osk_mode == OSK_MAIL_SERVER) ? SUB_EMAIL :
                           (g_osk_mode == OSK_TERM) ? SUB_TERMINAL :
                           (g_osk_mode == OSK_CLOCK_CITY) ? SUB_CLOCK :
@@ -4997,13 +5026,6 @@ int main(int argc, char **argv) {
                 } else if (g_osk_mode == OSK_GOOGLE) {
                     sub = SUB_GOOGLE;
                     goog_search(&fb, g_custom_prompt, in_fds, in_cnt);
-                } else if (g_osk_mode == OSK_CHATGPT) {
-                    sub = SUB_CHATGPT;
-                    cgpt_send_prompt(g_custom_prompt);
-                } else if (g_osk_mode == OSK_CHATGPT_KEY) {
-                    sub = SUB_CHATGPT;
-                    cgpt_save_key(g_custom_prompt);
-                    snprintf(g_cgpt_status, sizeof(g_cgpt_status), "KEY SAVED");
                 } else if (g_osk_mode == OSK_WEATHER_CITY) {
                     sub = SUB_WEATHER;
                     snprintf(g_wx_city, sizeof(g_wx_city), "%s", g_custom_prompt);
@@ -5047,21 +5069,6 @@ int main(int argc, char **argv) {
                     stop_prompt_gen();
                     run_llm_prompt(&fb, g_custom_prompt, cursor, in_fds, in_cnt, g_ai_mode == 2);
                 }
-            }
-        } else if (sub == SUB_CHATGPT) {
-            if (b == UI_B) g_cgpt_scroll = 0;
-            else if (b == UI_UP && g_cgpt_scroll > 0) g_cgpt_scroll--;
-            else if (b == UI_DOWN) g_cgpt_scroll++;
-            else if (b == UI_X || b == UI_A) {
-                g_osk_mode = OSK_CHATGPT;
-                g_custom_prompt[0] = '\0';
-                g_osk_r = 1; g_osk_c = 0;
-                sub = SUB_AI_OSK;
-            } else if (b == UI_Y) {
-                g_osk_mode = OSK_CHATGPT_KEY;
-                g_custom_prompt[0] = '\0';
-                g_osk_r = 1; g_osk_c = 0;
-                sub = SUB_AI_OSK;
             }
         } else if (sub == SUB_VIDEO) {
             if (b == UI_Y) video_scan_all();
@@ -5795,13 +5802,13 @@ int main(int argc, char **argv) {
             }
         } else if (rail == RAIL_APPS) {
             if (b == UI_LEFT) {
-                cursor = (cursor % 4 == 0) ? (cursor + 3) : (cursor - 1);
+                cursor = (cursor % 5 == 0) ? (cursor + 4) : (cursor - 1);
             } else if (b == UI_RIGHT) {
-                cursor = (cursor % 4 == 3) ? (cursor - 3) : (cursor + 1);
+                cursor = (cursor % 5 == 4) ? (cursor - 4) : (cursor + 1);
             } else if (b == UI_UP) {
-                if (cursor >= 4) cursor -= 4;
+                if (cursor >= 5) cursor -= 5;
             } else if (b == UI_DOWN) {
-                if (cursor + 4 < METRO_APP_COUNT) cursor += 4;
+                if (cursor + 5 < METRO_APP_COUNT) cursor += 5;
             } else if (b == UI_A || b == UI_START) {
                 if (cursor == 0) {
                     sub = SUB_GOOGLE;
@@ -5818,8 +5825,9 @@ int main(int argc, char **argv) {
                     g_gol_running = 1;
                     sub = SUB_GOL;
                 } else if (cursor == 4) {
-                    cgpt_load_key();
-                    sub = SUB_CHATGPT;
+                    g_radio_tab = 0;
+                    radio_fm_open();
+                    sub = SUB_RADIO;
                 } else if (cursor == 5) {
                     if (!g_video_scanned) video_scan_all();
                     sub = SUB_VIDEO;
@@ -5863,10 +5871,6 @@ int main(int argc, char **argv) {
                     term_init();
                     g_term_menu = 0;
                     sub = SUB_TERMINAL;
-                } else if (cursor == 15) {
-                    g_radio_tab = 0;
-                    radio_fm_open();
-                    sub = SUB_RADIO;
                 }
             }
         } else if (rail == RAIL_SYS) {

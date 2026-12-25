@@ -607,5 +607,86 @@ def build_showcase_boards():
     )
 
 
+def render_smooth_games_gif(steps=16):
+    stage = tempfile.mkdtemp(prefix="rp2_games_anim_")
+    frames_dir = os.path.join(stage, "frames")
+    sd_dir = os.path.join(stage, "sd")
+    os.makedirs(frames_dir, exist_ok=True)
+    for rel in ["Games/NES", "Games/SNES", "Games/GBC", "Games/GBA", "Games/PS1", "Games/Covers"]:
+        os.makedirs(os.path.join(sd_dir, rel), exist_ok=True)
+
+    demo_roms = [
+        ("Games/NES/Block_Drop_Homebrew.nes", 49152),
+        ("Games/SNES/Star_Voyager_Demo.sfc", 524288),
+        ("Games/GBC/Pocket_Quest_DX.gbc", 262144),
+        ("Games/GBA/Alpine_Climb_Homebrew.gba", 1048576),
+        ("Games/PS1/Solar_Drift_Demo.m3u", 48),
+    ]
+    for rel, sz in demo_roms:
+        p = os.path.join(sd_dir, rel)
+        if rel.endswith(".m3u"):
+            with open(p, "w") as f:
+                f.write("Solar_Drift_Disc1.cue\nSolar_Drift_Disc2.cue\n")
+        else:
+            with open(p, "wb") as f:
+                f.write(b"\x00" * sz)
+
+    generate_cover(
+        os.path.join(sd_dir, "Games/Covers/Block_Drop_Homebrew.jpg"),
+        "BLOCK DROP", "NES HOMEBREW  |  60 FPS",
+        (116, 20, 34), (28, 8, 16), (244, 86, 96), "blocks",
+    )
+    generate_cover(
+        os.path.join(sd_dir, "Games/Covers/Star_Voyager_Demo.jpg"),
+        "STAR VOYAGER", "SNES HOMEBREW  |  60 FPS",
+        (54, 38, 128), (16, 12, 42), (162, 140, 255), "planet",
+    )
+    generate_cover(
+        os.path.join(sd_dir, "Games/Covers/Alpine_Climb_Homebrew.jpg"),
+        "ALPINE CLIMB", "GBA HOMEBREW  |  1X-8X FF",
+        (32, 48, 126), (12, 16, 44), (126, 178, 255), "mountain",
+    )
+    generate_cover(
+        os.path.join(sd_dir, "Games/Covers/Solar_Drift_Demo.jpg"),
+        "SOLAR DRIFT", "PS1 MULTI-DISC  |  60 FPS",
+        (14, 64, 122), (8, 20, 44), (72, 192, 255), "rings",
+    )
+
+    try:
+        subprocess.check_call(
+            [
+                "docker", "run", "--rm", "--platform=linux/arm/v7",
+                "-v", f"{ROOT_DIR}:/work",
+                "-v", f"{sd_dir}:/mnt/sd:ro",
+                "-v", f"{frames_dir}:/out_frames",
+                "rp2os-builder",
+                "sh", "-euc",
+                f"/work/build/pocket-ui --preview games_anim /out_frames {steps} && /work/build/pocket-ui --preview apps /out_frames/apps_grid.ppm 4",
+            ]
+        )
+
+        apps_ppm = os.path.join(frames_dir, "apps_grid.ppm")
+        if os.path.exists(apps_ppm):
+            save_png(Image.open(apps_ppm).convert("RGB"), "apps-grid.png")
+
+        ppm_files = sorted(f for f in os.listdir(frames_dir) if f.startswith("f_") and f.endswith(".ppm"))
+        frames = []
+        durs = []
+        for idx, fn in enumerate(ppm_files):
+            im = Image.open(os.path.join(frames_dir, fn)).convert("RGB")
+            frames.append(im)
+            durs.append(900 if (idx % steps == 0) else 33)
+        if frames:
+            save_png(frames[0], "games-carousel.png")
+            save_gif(frames, durs, os.path.join(OUT_DIR, "games-gallery.gif"), resize=(560, 420))
+        build_showcase_boards()
+    finally:
+        shutil.rmtree(stage, ignore_errors=True)
+
+
 if __name__ == "__main__":
-    main()
+    if len(sys.argv) >= 2 and sys.argv[1] == "--games-only":
+        os.makedirs(OUT_DIR, exist_ok=True)
+        render_smooth_games_gif(16)
+    else:
+        main()

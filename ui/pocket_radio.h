@@ -893,12 +893,14 @@ static void draw_radio_subview(Framebuffer *fb) {
     int mx = 16, mw = fb->width - 32;
     fb_fill_rrect(fb, mx, 12, 134, 30, 8, g_radio_tab == 0 ? amber : card_bg);
     fb_draw_rrect(fb, mx, 12, 134, 30, 8, g_radio_tab == 0 ? amber_hi : border);
-    fb_draw_hd_text(fb, &FONT_XS, mx + 20, hd_center_y(&FONT_XS, 12, 30), 104, "FM TUNER",
+    int tw_fm = hd_text_width(&FONT_XS, "FM TUNER");
+    fb_draw_hd_text(fb, &FONT_XS, mx + (134 - tw_fm) / 2, hd_center_y(&FONT_XS, 12, 30), tw_fm + 4, "FM TUNER",
                     g_radio_tab == 0 ? bg_top : soft);
 
     fb_fill_rrect(fb, mx + 142, 12, 138, 30, 8, g_radio_tab == 1 ? emerald : card_bg);
     fb_draw_rrect(fb, mx + 142, 12, 138, 30, 8, g_radio_tab == 1 ? emerald : border);
-    fb_draw_hd_text(fb, &FONT_XS, mx + 162, hd_center_y(&FONT_XS, 12, 30), 108, "WEB RADIO",
+    int tw_web = hd_text_width(&FONT_XS, "WEB RADIO");
+    fb_draw_hd_text(fb, &FONT_XS, mx + 142 + (138 - tw_web) / 2, hd_center_y(&FONT_XS, 12, 30), tw_web + 4, "WEB RADIO",
                     g_radio_tab == 1 ? bg_top : soft);
 
     if (g_radio_tab == 0) {
@@ -940,8 +942,10 @@ static void draw_radio_subview(Framebuffer *fb) {
 
         fb_fill_rrect(fb, pill_x + 86, hy + 18, 84, 24, 6, dial_bg);
         fb_draw_rrect(fb, pill_x + 86, hy + 18, 84, 24, 6, g_radio_fm_stereo ? emerald : border);
-        fb_draw_hd_text(fb, &FONT_XS, pill_x + 102, hd_center_y(&FONT_XS, hy + 18, 24), 60,
-                        g_radio_fm_stereo ? "STEREO" : "MONO", g_radio_fm_stereo ? emerald : soft);
+        const char *st_lbl = g_radio_fm_stereo ? "STEREO" : "MONO";
+        int stw = hd_text_width(&FONT_XS, st_lbl);
+        fb_draw_hd_text(fb, &FONT_XS, pill_x + 86 + (84 - stw) / 2, hd_center_y(&FONT_XS, hy + 18, 24), stw + 4,
+                        st_lbl, g_radio_fm_stereo ? emerald : soft);
 
         int sig_bars = (g_radio_fm_rssi + 108) / 8;
         if (sig_bars < 0) sig_bars = 0;
@@ -1015,10 +1019,10 @@ static void draw_radio_subview(Framebuffer *fb) {
             fb_draw_hd_text(fb, &FONT_XS, mx + 12, hd_center_y(&FONT_XS, by, 26), mw - 24, g_radio_fm_status, amber_hi);
         } else if (g_radio_fm_hw && g_radio_fm_rssi < -94) {
             fb_draw_hd_text(fb, &FONT_XS, mx + 12, hd_center_y(&FONT_XS, by, 26), mw - 24,
-                            "Plug 3.5mm wired headphones for FM antenna   |   Press R1 for Wi-Fi Web Radio", amber_hi);
+                            "Plug 3.5mm wired headphones for FM antenna   |   R1: Wi-Fi Web Radio", amber_hi);
         } else {
             fb_draw_hd_text(fb, &FONT_XS, mx + 12, hd_center_y(&FONT_XS, by, 26), mw - 24,
-                            "L/R: Tune   L2/R2: Auto-Seek   X: Save Preset   Y: Full Scan   START: Antenna", soft);
+                            "FM BAND 87.5-108.0 MHz   |   MT6580 I2S Hardware Audio   |   SELECT: Controls", soft);
         }
 
         int py = by + 34;
@@ -1084,14 +1088,16 @@ static void draw_radio_subview(Framebuffer *fb) {
             if (el < 0) el = 0;
             char tstr[24];
             snprintf(tstr, sizeof(tstr), "LIVE %02d:%02d", el / 60, el % 60);
-            int tw = hd_text_width(&FONT_XS, tstr) + 22;
-            fb_fill_rrect(fb, mx + mw - tw - 14, dy + 14, tw, 24, 6, coral);
-            fb_fill_circle(fb, mx + mw - tw - 4, dy + 26, 3, white);
-            fb_draw_hd_text(fb, &FONT_XS, mx + mw - tw + 4, hd_center_y(&FONT_XS, dy + 14, 24), tw - 16, tstr, white);
+            int tw = hd_text_width(&FONT_XS, tstr) + 28;
+            int bx = mx + mw - tw - 14;
+            fb_fill_rrect(fb, bx, dy + 14, tw, 24, 6, coral);
+            fb_fill_circle(fb, bx + 11, dy + 26, 3, white);
+            fb_draw_hd_text(fb, &FONT_XS, bx + 20, hd_center_y(&FONT_XS, dy + 14, 24), tw - 24, tstr, white);
         } else {
             fb_fill_rrect(fb, mx + mw - 100, dy + 14, 86, 24, 6, dial_bg);
             fb_draw_rrect(fb, mx + mw - 100, dy + 14, 86, 24, 6, border);
-            fb_draw_hd_text(fb, &FONT_XS, mx + mw - 86, hd_center_y(&FONT_XS, dy + 14, 24), 64, "STANDBY", dim);
+            int sw2 = hd_text_width(&FONT_XS, "STANDBY");
+            fb_draw_hd_text(fb, &FONT_XS, mx + mw - 100 + (86 - sw2) / 2, hd_center_y(&FONT_XS, dy + 14, 24), sw2 + 4, "STANDBY", dim);
         }
 
         int vx = mx + 14, vy = dy + 64, vw = mw - 28, vh = 88;
@@ -1125,9 +1131,9 @@ static void draw_radio_subview(Framebuffer *fb) {
         int sy = dy + dh + 10;
         char shdr[80];
         if (g_radio_web_search_mode) {
-            snprintf(shdr, sizeof(shdr), "SEARCH: \"%s\" (%d)   |   X: New Search   Y: Featured", g_radio_web_query, g_radio_web_cnt);
+            snprintf(shdr, sizeof(shdr), "SEARCH: \"%s\" (%d)   |   X: Search   Y: Featured", g_radio_web_query, g_radio_web_cnt);
         } else {
-            snprintf(shdr, sizeof(shdr), "FEATURED WORLDWIDE STATIONS   |   X: Search 50,000+   L2/R2: Color");
+            snprintf(shdr, sizeof(shdr), "FEATURED WORLDWIDE STATIONS (%d)   |   SELECT: Controls", g_radio_web_cnt);
         }
         fb_draw_hd_text(fb, &FONT_XS, mx + 2, sy, mw - 4, shdr, soft);
 

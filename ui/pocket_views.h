@@ -13,13 +13,13 @@ typedef struct {
     const uint8_t *mask;
 } MetroApp;
 
-#define METRO_APP_COUNT 16
+#define METRO_APP_COUNT 15
 static const MetroApp METRO_APPS[METRO_APP_COUNT] = {
     { "Google", "Search & Discover", "iPhone-style Google search, Discover feed & modern JS web pages.", "WEB", {255,255,255}, {32,33,36}, 0, 1, NULL },
     { "YouTube", "Search | 480p", "Search and play live YouTube videos over Wi-Fi directly to /dev/fb0.", "LIVE", {209,52,56}, {255,255,255}, 0, 2, NULL },
     { "Files", "eMMC | microSD", "Browse local ROMs, models, and config files on internal eMMC and microSD.", "LIVE", {217,119,6}, {255,255,255}, 0, 3, ICON_FILES },
     { "Game of Life", "44x28 | Sim", "Conway's Game of Life running natively on /dev/fb0 with Gosper Glider Gun.", "LIVE", {116,77,169}, {255,255,255}, 0, 3, ICON_LIFE },
-    { "ChatGPT", "Cloud AI", "Native ChatGPT client over Wi-Fi using OpenAI API with gamepad OSK input.", "WIFI", {255,255,255}, {16,16,16}, 0, 4, ICON_METRO_CHATGPT },
+    { "Radio", "FM | Web", "MT6580 hardware FM radio (87.5-108 MHz) with RDS and live worldwide Wi-Fi radio.", "FM", {28,32,40}, {245,166,35}, 0, 4, ICON_METRO_RADIO },
     { "Video", "Clips | Covers", "Square cover gallery and video player with audio for MP4, MKV, AVI, MOV.", "VID", {13,148,136}, {255,255,255}, 0, 4, ICON_METRO_VIDEO },
     { "Music", "Audio | EQ", "Offline music player with live equalizer for MP3, WAV, FLAC, OGG, and M4A tracks.", "MUS", {219,39,119}, {255,255,255}, 0, 4, ICON_METRO_MUSIC },
     { "Email", "Inbox | IMAP", "Distraction-free IMAP inbox reader with Wi-Fi sync and quick triage.", "MAIL", {2,132,199}, {255,255,255}, 0, 4, ICON_METRO_EMAIL },
@@ -29,8 +29,7 @@ static const MetroApp METRO_APPS[METRO_APP_COUNT] = {
     { "Metronome", "BPM | Click", "Precision visual pendulum and ALSA click metronome with tap tempo.", "BPM", {190,18,60}, {255,255,255}, 0, 4, ICON_METRO_METRONOME },
     { "Photos", "Gallery | Frame", "Photo frame and slideshow viewer for JPEG and PNG photos on microSD.", "IMG", {5,150,105}, {255,255,255}, 0, 4, ICON_METRO_PHOTOS },
     { "Art Wall", "100 Paintings", "Curated gallery of the top 100 most famous paintings in art history with clock and slideshow.", "ART", {67,56,202}, {255,255,255}, 0, 4, ICON_METRO_ARTWALL },
-    { "Terminal", "Shell | Root", "Interactive root Linux shell terminal to run commands and control the RP2.", "SH", {22,30,38}, {34,211,102}, 0, 4, ICON_METRO_TERMINAL },
-    { "Radio", "FM | Web", "Hardware MT6580 FM radio tuner (87.5-108 MHz) with RDS and live worldwide Wi-Fi radio.", "FM", {180,83,9}, {255,255,255}, 0, 4, ICON_METRO_RADIO }
+    { "Terminal", "Shell | Root", "Interactive root Linux shell terminal to run commands and control the RP2.", "SH", {22,30,38}, {34,211,102}, 0, 4, ICON_METRO_TERMINAL }
 };
 
 #define MAX_GAMES 128
@@ -291,6 +290,70 @@ static int try_load_cover_path(GameItem *g, const char *path) {
     return 0;
 }
 
+static void build_alnum_slug(const char *src, char *out, size_t out_sz) {
+    size_t si = 0;
+    for (size_t i = 0; src[i] && si + 1 < out_sz; i++) {
+        unsigned char c = (unsigned char)src[i];
+        if ((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9')) out[si++] = (char)c;
+        else if (c >= 'A' && c <= 'Z') out[si++] = (char)(c + 32);
+    }
+    out[si] = '\0';
+}
+
+static void build_title_acronym(const char *src, char *out, size_t out_sz) {
+    size_t oi = 0;
+    int new_word = 1;
+    for (size_t i = 0; src[i] && oi + 1 < out_sz; i++) {
+        unsigned char c = (unsigned char)src[i];
+        if ((c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9')) {
+            if (new_word || (c >= '0' && c <= '9')) {
+                out[oi++] = (c >= 'A' && c <= 'Z') ? (char)(c + 32) : (char)c;
+                new_word = 0;
+            }
+        } else {
+            new_word = 1;
+        }
+    }
+    out[oi] = '\0';
+}
+
+static int cover_slug_matches(const GameItem *g, const char *cslug) {
+    size_t clen = strlen(cslug);
+    if (clen < 3) return 0;
+    char rslug[96];
+    build_alnum_slug(g->title, rslug, sizeof(rslug));
+    size_t rlen = strlen(rslug);
+    if (strcmp(rslug, cslug) == 0) return 1;
+    if (clen >= 4 && rlen >= clen && strcmp(rslug + rlen - clen, cslug) == 0) return 1;
+
+    char acr[32];
+    build_title_acronym(g->title, acr, sizeof(acr));
+    if (strcmp(acr, cslug) == 0) return 1;
+
+    const char *dash = strchr(g->title, '-');
+    if (dash && dash[1]) {
+        char sub_acr[32];
+        build_title_acronym(dash + 1, sub_acr, sizeof(sub_acr));
+        if (strlen(sub_acr) >= 3 && strcmp(sub_acr, cslug) == 0) return 1;
+    }
+
+    if (rlen > 0 && cslug[0] == rslug[0] && clen >= 5 && strstr(rslug, cslug + 1) != NULL) return 1;
+
+    const char *sp = strchr(g->title, ' ');
+    if (sp && clen >= 4 && cslug[clen - 1] >= '1' && cslug[clen - 1] <= '9') {
+        size_t flen = (size_t)(sp - g->title);
+        if (flen == clen - 1 && strncasecmp(g->title, cslug, flen) == 0) {
+            int num = cslug[clen - 1] - '0';
+            if ((num == 2 && strstr(g->title, " II")) ||
+                (num == 3 && strstr(g->title, " III")) ||
+                (num == 4 && strstr(g->title, " IV"))) {
+                return 1;
+            }
+        }
+    }
+    return 0;
+}
+
 static void ensure_game_cover_loaded(int idx) {
     if (idx < 0 || idx >= g_game_count) return;
     GameItem *g = &g_games[idx];
@@ -310,13 +373,7 @@ static void ensure_game_cover_loaded(int idx) {
     }
 
     char slug[96];
-    size_t si = 0;
-    for (size_t i = 0; g->stem[i] && si + 1 < sizeof(slug); i++) {
-        unsigned char c = (unsigned char)g->stem[i];
-        if ((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9')) slug[si++] = (char)c;
-        else if (c >= 'A' && c <= 'Z') slug[si++] = (char)(c + 32);
-    }
-    slug[si] = '\0';
+    build_alnum_slug(g->stem, slug, sizeof(slug));
 
     const char *dirs[3] = { "/mnt/sd/Games/Covers", "/mnt/sd/roms/covers", "/mnt/internal/roms/covers" };
     const char *names[3] = { g->stem, g->title, slug };
@@ -329,6 +386,32 @@ static void ensure_game_cover_loaded(int idx) {
                 if (try_load_cover_path(g, path)) return;
             }
         }
+    }
+
+    for (int d = 0; d < 3; d++) {
+        DIR *cd = opendir(dirs[d]);
+        if (!cd) continue;
+        struct dirent *de;
+        while ((de = readdir(cd)) != NULL) {
+            if (de->d_name[0] == '.') continue;
+            if (!has_ext_ci(de->d_name, ".jpg") && !has_ext_ci(de->d_name, ".png")) continue;
+            char cstem[96], cslug[96];
+            const char *cdot = strrchr(de->d_name, '.');
+            size_t cl = cdot ? (size_t)(cdot - de->d_name) : strlen(de->d_name);
+            if (cl >= sizeof(cstem)) cl = sizeof(cstem) - 1;
+            memcpy(cstem, de->d_name, cl);
+            cstem[cl] = '\0';
+            build_alnum_slug(cstem, cslug, sizeof(cslug));
+            if (cover_slug_matches(g, cslug)) {
+                char path[300];
+                snprintf(path, sizeof(path), "%s/%s", dirs[d], de->d_name);
+                if (try_load_cover_path(g, path)) {
+                    closedir(cd);
+                    return;
+                }
+            }
+        }
+        closedir(cd);
     }
 }
 
@@ -497,18 +580,21 @@ static void draw_games_carousel_frame(Framebuffer *fb, int center_idx, float off
     draw_ide_chrome(fb, RAIL_GAMES, "L/R: Game   L1/R1: Mod   A: Play   Y: Rescan", 1, 0);
     fb_blit_game_bg_fast(fb, center_idx);
 
-    int rels[3] = { -1, 1, 0 };
-    int rel_cnt = (g_game_count >= 3) ? 3 : g_game_count;
-    if (g_game_count == 1) rels[0] = 0;
-    else if (g_game_count == 2) { rels[0] = 1; rels[1] = 0; }
+    int rels[5] = { -2, 2, -1, 1, 0 };
+    int rel_cnt = 5;
+    if (g_game_count == 1) { rels[0] = 0; rel_cnt = 1; }
+    else if (g_game_count == 2) { rels[0] = 1; rels[1] = 0; rel_cnt = 2; }
+    else if (g_game_count == 3) { rels[0] = -1; rels[1] = 1; rels[2] = 0; rel_cnt = 3; }
 
     for (int oi = 0; oi < rel_cnt; oi++) {
         int rel = rels[oi];
-        int idx = (center_idx + rel + g_game_count) % g_game_count;
+        if ((rel == -2 || rel == 2) && fabsf(offset_cards) < 0.01f) continue;
+        int idx = (center_idx + rel + g_game_count * 2) % g_game_count;
         ensure_game_cover_loaded(idx);
         const GameItem *g = &g_games[idx];
         float pos = (float)rel + offset_cards;
         float dist = fabsf(pos);
+        if (dist > 1.85f) continue;
         float sc = 1.0f - 0.18f * (dist > 1.0f ? 1.0f : dist);
         int ch = (int)(208.0f * sc);
         int cw = (int)(240.0f * sc);
@@ -519,7 +605,7 @@ static void draw_games_carousel_frame(Framebuffer *fb, int center_idx, float off
         }
         int cx = fb->width / 2 + (int)(pos * 280.0f) - cw / 2;
         int cy = 162 - ch / 2;
-        uint32_t dim_256 = (dist < 0.25f) ? 256u : 136u;
+        uint32_t dim_256 = (dist >= 1.0f) ? 136u : (uint32_t)(256.0f - 120.0f * dist);
 
         if (rel == 0 && fabsf(offset_cards) < 0.18f) {
             fb_fill_rect_alpha(fb, cx + 6, cy + 6, cw, ch, th->bg, 150);
@@ -527,10 +613,10 @@ static void draw_games_carousel_frame(Framebuffer *fb, int center_idx, float off
         if (g->cover_rgba) {
             fb_blit_rgba_scaled_fast(fb, cx, cy, cw, ch, g->cover_rgba, g->cover_w, g->cover_h, dim_256);
         } else {
-            draw_game_fallback_card(fb, g, cx, cy, cw, ch, dim_256 < 255u);
+            draw_game_fallback_card(fb, g, cx, cy, cw, ch, dim_256 < 200u);
         }
-        fb_draw_rrect(fb, cx - 2, cy - 2, cw + 4, ch + 4, 0, rel == 0 ? th->accent : th->border);
-        if (rel == 0 && fabsf(offset_cards) < 0.18f) {
+        fb_draw_rrect(fb, cx - 2, cy - 2, cw + 4, ch + 4, 0, dist < 0.35f ? th->accent : th->border);
+        if (dist < 0.22f) {
             fb_draw_rrect(fb, cx - 1, cy - 1, cw + 2, ch + 2, 0, th->accent);
         }
     }
@@ -600,14 +686,14 @@ static void draw_apps_metro_grid(Framebuffer *fb, int cursor) {
     const Theme *th = &THEMES[g_theme_idx];
     draw_ide_chrome(fb, RAIL_APPS, "D-Pad: Select App   A: Open   L1/R1: Module", 1, 0);
 
-    int pad_x = 14, pad_y = 50, gap = 6;
-    int col_w = (fb->width - pad_x * 2 - gap * 3) / 4;
-    int row_h = 77;
+    int pad_x = 14, pad_y = 52, gap = 7;
+    int col_w = (fb->width - pad_x * 2 - gap * 4) / 5;
+    int row_h = 102;
 
     for (int i = 0; i < METRO_APP_COUNT; i++) {
         const MetroApp *a = &METRO_APPS[i];
-        int r = i / 4;
-        int c = i % 4;
+        int r = i / 5;
+        int c = i % 5;
         int span = 1;
 
         int x = pad_x + c * (col_w + gap);
@@ -623,17 +709,17 @@ static void draw_apps_metro_grid(Framebuffer *fb, int cursor) {
         }
 
         if (a->kind == 1) {
-            fb_blit_rgba(fb, x + 9, y + 7, GOOGLE_LOGO_28_W, GOOGLE_LOGO_28_H, GOOGLE_LOGO_28_RGBA);
+            fb_blit_rgba(fb, x + 9, y + 9, GOOGLE_LOGO_28_W, GOOGLE_LOGO_28_H, GOOGLE_LOGO_28_RGBA);
         } else if (a->kind == 2) {
-            fb_blit_rgba(fb, x + 9, y + 9, YT_LOGO_28_W, YT_LOGO_28_H, YT_LOGO_28_RGBA);
+            fb_blit_rgba(fb, x + 9, y + 11, YT_LOGO_28_W, YT_LOGO_28_H, YT_LOGO_28_RGBA);
         } else if (a->kind == 3 && a->mask) {
-            fb_blit_alpha(fb, x + 10, y + 8, HD_ICON_SZ, HD_ICON_SZ, a->mask, a->fg);
+            fb_blit_alpha(fb, x + 10, y + 10, HD_ICON_SZ, HD_ICON_SZ, a->mask, a->fg);
         } else if (a->kind == 4 && a->mask) {
-            fb_blit_alpha(fb, x + 9, y + 7, APP_ICON_SZ, APP_ICON_SZ, a->mask, a->fg);
+            fb_blit_alpha(fb, x + 9, y + 9, APP_ICON_SZ, APP_ICON_SZ, a->mask, a->fg);
         }
 
-        fb_draw_hd_text(fb, &FONT_SM, x + 10, y + row_h - 36, w - 16, a->title, a->fg);
-        fb_draw_hd_text(fb, &FONT_XS, x + 10, y + row_h - 18, w - 16, a->sub, a->fg);
+        fb_draw_hd_text(fb, &FONT_SM, x + 10, y + row_h - 38, w - 16, a->title, a->fg);
+        fb_draw_hd_text(fb, &FONT_XS, x + 10, y + row_h - 19, w - 16, a->sub, a->fg);
     }
 
     int iy = 382;
@@ -833,12 +919,7 @@ static void draw_new_app_subview(Framebuffer *fb, SubView sub) {
     const Theme *th = &THEMES[g_theme_idx];
     int mx = 16, mw = fb->width - 32;
 
-    if (sub == SUB_CHATGPT) {
-        draw_app_chrome(fb, "CHATGPT", "A/X: Ask Prompt   Y: API Key   U/D: Scroll   B: Top   HOME: Exit");
-        fb_draw_hd_text(fb, &FONT_XS, mx, 14, mw, g_cgpt_status, th->accent);
-        fb_fill_rect_rgb(fb, mx, 34, mw, 1, th->border);
-        fb_draw_hd_wrapped(fb, &FONT_SM, mx, 44, mw, 468, g_cgpt_reply, th->text, g_cgpt_scroll);
-    } else if (sub == SUB_VIDEO) {
+    if (sub == SUB_VIDEO) {
         char vhdr[48];
         int page = g_video_cursor / 6;
         int pages = (g_video_count + 5) / 6;

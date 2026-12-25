@@ -4,7 +4,7 @@ We welcome contributors to help build PocketOS for the Retroid Pocket 2 (2020). 
 
 ## Priorities for v1.0
 
-PocketOS v0.9 runs local LLMs, five retro consoles, and 16 native apps including hardware FM and Web Radio. Two core milestones remain before the v1.0 release.
+PocketOS v0.9 runs local LLMs, five retro consoles, and 15 native apps including hardware FM and Web Radio. Two core milestones remain before the v1.0 release.
 
 ### 1. Web-Based Wi-Fi File Manager
 
