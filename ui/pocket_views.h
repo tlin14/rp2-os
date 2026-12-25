@@ -13,20 +13,23 @@ typedef struct {
     const uint8_t *mask;
 } MetroApp;
 
-static const MetroApp METRO_APPS[13] = {
+#define METRO_APP_COUNT 15
+static const MetroApp METRO_APPS[METRO_APP_COUNT] = {
     { "Google", "Search | News", "Native Google Search, live Discover stories, Knowledge Panels, and article reader.", "LIVE", {255,255,255}, {32,33,36}, 0, 1, NULL },
     { "YouTube", "Search | 480p", "Search and play live YouTube videos over Wi-Fi directly to /dev/fb0.", "LIVE", {209,52,56}, {255,255,255}, 0, 2, NULL },
     { "Files", "eMMC | microSD", "Browse local ROMs, models, and config files on internal eMMC and microSD.", "LIVE", {217,119,6}, {255,255,255}, 0, 3, ICON_FILES },
     { "Game of Life", "44x28 | Sim", "Conway's Game of Life running natively on /dev/fb0 with Gosper Glider Gun.", "LIVE", {116,77,169}, {255,255,255}, 0, 3, ICON_LIFE },
     { "ChatGPT", "Cloud AI", "Native ChatGPT client over Wi-Fi using OpenAI API with gamepad OSK input.", "WIFI", {255,255,255}, {16,16,16}, 0, 4, ICON_METRO_CHATGPT },
-    { "Media Player", "Video & Audio", "Offline video and audio player for MP4, MKV, MP3, WAV, and FLAC on microSD.", "AV", {13,148,136}, {255,255,255}, 0, 4, ICON_METRO_MEDIA },
+    { "Video", "Clips | Covers", "Square cover gallery and video player with audio for MP4, MKV, AVI, MOV.", "VID", {13,148,136}, {255,255,255}, 0, 4, ICON_METRO_VIDEO },
+    { "Music", "Audio | EQ", "Offline music player with live equalizer for MP3, WAV, FLAC, OGG, and M4A tracks.", "MUS", {219,39,119}, {255,255,255}, 0, 4, ICON_METRO_MUSIC },
     { "Email", "Inbox | IMAP", "Distraction-free IMAP inbox reader with Wi-Fi sync and quick triage.", "MAIL", {2,132,199}, {255,255,255}, 0, 4, ICON_METRO_EMAIL },
-    { "Bible", "Offline Read", "Clean offline scripture reader with chapter jump, scroll, and bookmarks.", "READ", {124,45,18}, {255,255,255}, 0, 4, ICON_METRO_BIBLE },
-    { "Weather", "Live Forecast", "Live Wi-Fi weather dashboard with temperature, humidity, wind, and city search.", "WIFI", {3,105,161}, {255,255,255}, 0, 4, ICON_METRO_WEATHER },
-    { "World Clock", "TZ | Watch", "Multi-timezone desk clock with built-in stopwatch and lap counter.", "TIME", {51,65,85}, {255,255,255}, 0, 4, ICON_METRO_CLOCK },
+    { "Bible", "66 Books | Full", "Complete 66-book offline Bible (1,189 chapters) with book/chapter picker and bookmarks.", "READ", {124,45,18}, {255,255,255}, 0, 4, ICON_METRO_BIBLE },
+    { "Weather", "Live Forecast", "Live Wi-Fi weather dashboard with 24h hourly and 5-day forecasts.", "WIFI", {3,105,161}, {255,255,255}, 0, 4, ICON_METRO_WEATHER },
+    { "World Clock", "TZ | Watch", "Multi-timezone desk clock with analog dial, solar bar, and precision chronograph.", "TIME", {51,65,85}, {255,255,255}, 0, 4, ICON_METRO_CLOCK },
     { "Metronome", "BPM | Click", "Precision visual pendulum and ALSA click metronome with tap tempo.", "BPM", {190,18,60}, {255,255,255}, 0, 4, ICON_METRO_METRONOME },
-    { "Photos", "Digital Frame | Wallpaper", "Digital photo frame and slideshow viewer for JPEG and PNG photos on microSD.", "IMG", {5,150,105}, {255,255,255}, 1, 4, ICON_METRO_PHOTOS },
-    { "Art Wall", "Digital Art Display", "Ambient 60 FPS generative digital art gallery with optional desk clock overlay.", "ART", {67,56,202}, {255,255,255}, 1, 4, ICON_METRO_ARTWALL }
+    { "Photos", "Gallery | Frame", "Photo frame and slideshow viewer for JPEG and PNG photos on microSD.", "IMG", {5,150,105}, {255,255,255}, 0, 4, ICON_METRO_PHOTOS },
+    { "Art Wall", "100 Paintings", "Curated gallery of the top 100 most famous paintings in art history with clock and slideshow.", "ART", {67,56,202}, {255,255,255}, 0, 4, ICON_METRO_ARTWALL },
+    { "Terminal", "Shell | Root", "Interactive root Linux shell terminal to run commands and control the RP2.", "SH", {22,30,38}, {34,211,102}, 0, 4, ICON_METRO_TERMINAL }
 };
 
 #define GAME_COUNT 7
@@ -235,14 +238,11 @@ static void draw_apps_metro_grid(Framebuffer *fb, int cursor) {
     int col_w = (fb->width - pad_x * 2 - gap * 4) / 5;
     int row_h = 102;
 
-    for (int i = 0; i < 13; i++) {
+    for (int i = 0; i < METRO_APP_COUNT; i++) {
         const MetroApp *a = &METRO_APPS[i];
-        int r = 0, c = 0, span = 1;
-        if (i < 5) { r = 0; c = i; }
-        else if (i < 10) { r = 1; c = i - 5; }
-        else if (i == 10) { r = 2; c = 0; }
-        else if (i == 11) { r = 2; c = 1; span = 2; }
-        else { r = 2; c = 3; span = 2; }
+        int r = i / 5;
+        int c = i % 5;
+        int span = 1;
 
         int x = pad_x + c * (col_w + gap);
         int y = pad_y + r * (row_h + gap);
@@ -372,7 +372,7 @@ static int build_search_hits(SearchHit out[6]) {
             out[n++] = (SearchHit){ RAIL_GAMES, i, "GAMES", GAME_NAMES[i] };
         }
     }
-    for (int i = 0; i < 13 && n < 6; i++) {
+    for (int i = 0; i < METRO_APP_COUNT && n < 6; i++) {
         if (!ql || strcasestr(METRO_APPS[i].title, lq) || strcasestr(METRO_APPS[i].sub, lq)) {
             out[n++] = (SearchHit){ RAIL_APPS, i, "APPS", METRO_APPS[i].title };
         }
@@ -466,183 +466,1121 @@ static void draw_new_app_subview(Framebuffer *fb, SubView sub) {
     int mx = 16, mw = fb->width - 32;
 
     if (sub == SUB_CHATGPT) {
-        draw_app_chrome(fb, "CHATGPT", "X: Ask Prompt   Y: API Key   U/D: Scroll   B/HOME: Back");
-        fb_draw_hd_text(fb, &FONT_XS, mx, 42, mw, g_cgpt_status, th->accent);
-        fb_fill_rect_rgb(fb, mx, 62, mw, 1, th->border);
-        fb_draw_hd_wrapped(fb, &FONT_SM, mx, 72, mw, 436, g_cgpt_reply, th->text, g_cgpt_scroll);
-    } else if (sub == SUB_MEDIA) {
-        draw_app_chrome(fb, "MEDIA PLAYER", "U/D: Select   A: Play   Y: Rescan SD   B/HOME: Back");
-        if (g_media_count == 0) {
-            fb_draw_hd_wrapped(fb, &FONT_SM, mx, 56, mw, 300,
-                               "No media files found.\n\nCopy .mp4, .mkv, .mp3, .wav, or .flac files to /mnt/sd/media/ via:\n./scripts/push_sd.sh movie.mp4 media/movie.mp4\n\nPress Y to rescan.",
+        draw_app_chrome(fb, "CHATGPT", "A/X: Ask Prompt   Y: API Key   U/D: Scroll   B: Top   HOME: Exit");
+        fb_draw_hd_text(fb, &FONT_XS, mx, 14, mw, g_cgpt_status, th->accent);
+        fb_fill_rect_rgb(fb, mx, 34, mw, 1, th->border);
+        fb_draw_hd_wrapped(fb, &FONT_SM, mx, 44, mw, 468, g_cgpt_reply, th->text, g_cgpt_scroll);
+    } else if (sub == SUB_VIDEO) {
+        char vhdr[48];
+        int page = g_video_cursor / 6;
+        int pages = (g_video_count + 5) / 6;
+        if (pages > 1) snprintf(vhdr, sizeof(vhdr), "VIDEO  (%d/%d)", page + 1, pages);
+        else snprintf(vhdr, sizeof(vhdr), "VIDEO");
+        draw_app_chrome(fb, vhdr, "D-Pad: Select   A: Play   L1/R1: Page   Y: Rescan   HOME: Exit");
+        if (g_video_count == 0) {
+            int cx = 64, cy = 106, cw = fb->width - 128, ch = 268;
+            fb_fill_rrect(fb, cx, cy, cw, ch, 12, th->card);
+            fb_draw_rrect(fb, cx, cy, cw, ch, 12, th->border);
+            fb_blit_alpha(fb, fb->width / 2 - APP_ICON_SZ / 2, cy + 24, APP_ICON_SZ, APP_ICON_SZ, ICON_METRO_VIDEO, th->accent);
+            const char *ttl = "No Videos Found";
+            int tw = hd_text_width(&FONT_MD, ttl);
+            fb_draw_hd_text(fb, &FONT_MD, (fb->width - tw) / 2, cy + 74, cw - 32, ttl, th->text);
+            fb_draw_hd_wrapped(fb, &FONT_SM, cx + 28, cy + 110, cw - 56, cy + ch - 14,
+                               "Copy MP4, MKV, AVI, or MOV videos to /mnt/sd/media or /mnt/sd/Movies, then press Y to rescan.\n\nPush over USB:\n./scripts/push_sd.sh clip.mp4 media/clip.mp4",
                                th->dim, 0);
         } else {
-            int start = (g_media_cursor >= 9) ? (g_media_cursor - 8) : 0;
-            for (int i = 0; i < 9 && (start + i) < g_media_count; i++) {
+            int start = page * 6;
+            int gx = 12, gy = 32, sq = VTHUMB_SZ, gap_x = 14, gap_y = 24;
+            const uint8_t blk[3] = { 6, 8, 12 };
+            const uint8_t wht[3] = { 246, 250, 255 };
+            const uint8_t soft[3] = { 188, 200, 214 };
+            const uint8_t teal1[3] = { 16, 48, 56 };
+            const uint8_t teal2[3] = { 10, 24, 34 };
+            for (int i = 0; i < 6 && (start + i) < g_video_count; i++) {
                 int idx = start + i;
-                int ry = 42 + i * 44;
-                int sel = (idx == g_media_cursor);
-                fb_fill_rect_rgb(fb, mx, ry, mw, 38, sel ? th->accent : th->card);
-                fb_draw_rrect(fb, mx, ry, mw, 38, 0, sel ? th->accent : th->border);
-                fb_draw_hd_text(fb, &FONT_SM, mx + 12, hd_center_y(&FONT_SM, ry, 38), mw - 140, g_media[idx].name, sel ? th->bg : th->text);
+                int col = i % 3;
+                int row = i / 3;
+                int x = gx + col * (sq + gap_x);
+                int y = gy + row * (sq + gap_y);
+                int sel = (idx == g_video_cursor);
+                video_ensure_thumb(idx);
+                VideoItem *v = &g_videos[idx];
+
+                if (v->thumb_rgba) {
+                    fb_blit_rgba(fb, x, y, sq, sq, v->thumb_rgba);
+                } else {
+                    fb_fill_grad_v(fb, x, y, sq, sq, teal1, teal2);
+                    fb_blit_alpha(fb, x + (sq - APP_ICON_SZ) / 2, y + 60, APP_ICON_SZ, APP_ICON_SZ, ICON_METRO_VIDEO, soft);
+                }
+
+                for (int gy_i = 0; gy_i < 58; gy_i++) {
+                    uint8_t a = (uint8_t)((gy_i * 224) / 57);
+                    fb_fill_rect_alpha(fb, x, y + sq - 58 + gy_i, sq, 1, blk, a);
+                }
+
+                fb_draw_hd_text(fb, &FONT_SM, x + 9, y + sq - 42, sq - 18, v->title, wht);
+                char szbuf[32];
+                if (v->size_kb >= 1024) snprintf(szbuf, sizeof(szbuf), "%.1f MB", (double)v->size_kb / 1024.0);
+                else snprintf(szbuf, sizeof(szbuf), "%ld KB", v->size_kb);
+                fb_draw_hd_text(fb, &FONT_XS, x + 9, y + sq - 21, sq - 18, szbuf, sel ? th->accent : soft);
+
+                if (sel) {
+                    float pcx = (float)(x + sq / 2);
+                    float pcy = (float)(y + sq / 2 - 14);
+                    fb_fill_circle_f(fb, pcx, pcy, 24.0f, blk, 175);
+                    fb_draw_ring_f(fb, pcx, pcy, 24.0f, 2.2f, th->accent, 245);
+                    for (int ty = -10; ty <= 10; ty++) {
+                        int span = (10 - abs(ty)) * 16 / 10;
+                        if (span < 1) span = 1;
+                        fb_fill_rect_rgb(fb, (int)pcx - 5, (int)pcy + ty, span, 1, wht);
+                    }
+                    fb_draw_rrect(fb, x - 3, y - 3, sq + 6, sq + 6, 0, th->accent);
+                    fb_draw_rrect(fb, x - 2, y - 2, sq + 4, sq + 4, 0, th->accent);
+                    fb_draw_rrect(fb, x - 1, y - 1, sq + 2, sq + 2, 0, th->accent);
+                } else {
+                    fb_draw_rrect(fb, x, y, sq, sq, 0, th->border);
+                }
+            }
+        }
+    } else if (sub == SUB_MUSIC) {
+        draw_app_chrome(fb, "MUSIC", "U/D: Track   L/R: Visual Effect   A: Play   Y: Rescan   HOME: Exit");
+        if (g_music_count == 0) {
+            int cx = 64, cy = 106, cw = fb->width - 128, ch = 268;
+            fb_fill_rrect(fb, cx, cy, cw, ch, 12, th->card);
+            fb_draw_rrect(fb, cx, cy, cw, ch, 12, th->border);
+            fb_blit_alpha(fb, fb->width / 2 - APP_ICON_SZ / 2, cy + 24, APP_ICON_SZ, APP_ICON_SZ, ICON_METRO_MUSIC, th->accent);
+            const char *ttl = "No Music Found";
+            int tw = hd_text_width(&FONT_MD, ttl);
+            fb_draw_hd_text(fb, &FONT_MD, (fb->width - tw) / 2, cy + 74, cw - 32, ttl, th->text);
+            fb_draw_hd_wrapped(fb, &FONT_SM, cx + 28, cy + 110, cw - 56, cy + ch - 14,
+                               "Copy MP3, WAV, FLAC, OGG, or M4A tracks to /mnt/sd/Music, then press Y to rescan.\n\nPush over USB:\n./scripts/push_sd.sh song.mp3 Music/song.mp3",
+                               th->dim, 0);
+        } else {
+            char mhdr[80];
+            snprintf(mhdr, sizeof(mhdr), "%d TRACKS   |   FX: %s", g_music_count, MUSIC_VIZ_NAMES[g_music_viz_idx]);
+            fb_draw_hd_text(fb, &FONT_XS, mx, 10, mw, mhdr, th->accent);
+            int vis = 8;
+            int start = (g_music_cursor >= vis) ? (g_music_cursor - (vis - 1)) : 0;
+            for (int i = 0; i < vis && (start + i) < g_music_count; i++) {
+                int idx = start + i;
+                int ry = 32 + i * 54;
+                int sel = (idx == g_music_cursor);
+                fb_fill_rrect(fb, mx, ry, mw, 48, 8, sel ? th->accent : th->card);
+                fb_draw_rrect(fb, mx, ry, mw, 48, 8, sel ? th->accent : th->border);
+                char num[8];
+                snprintf(num, sizeof(num), "%02d", idx + 1);
+                fb_draw_hd_text(fb, &FONT_SM, mx + 12, hd_center_y(&FONT_SM, ry, 48), 28, num, sel ? th->bg : th->accent);
+                fb_draw_hd_text(fb, &FONT_SM, mx + 44, hd_center_y(&FONT_SM, ry, 48), mw - 170, g_music[idx].title, sel ? th->bg : th->text);
                 char meta[48];
-                snprintf(meta, sizeof(meta), "%s | %ld KB", g_media[idx].is_video ? "VID" : "AUD", g_media[idx].size_kb);
+                if (g_music[idx].size_kb >= 1024) snprintf(meta, sizeof(meta), "%s | %.1f MB", g_music[idx].fmt, (double)g_music[idx].size_kb / 1024.0);
+                else snprintf(meta, sizeof(meta), "%s | %ld KB", g_music[idx].fmt, g_music[idx].size_kb);
                 int mw2 = hd_text_width(&FONT_XS, meta);
-                fb_draw_hd_text(fb, &FONT_XS, mx + mw - mw2 - 12, hd_center_y(&FONT_XS, ry, 38), mw2 + 4, meta, sel ? th->bg : th->dim);
+                fb_draw_hd_text(fb, &FONT_XS, mx + mw - mw2 - 12, hd_center_y(&FONT_XS, ry, 48), mw2 + 4, meta, sel ? th->bg : th->dim);
             }
         }
     } else if (sub == SUB_EMAIL) {
-        draw_app_chrome(fb, "EMAIL", "U/D: Select Mail   Y: Sync IMAP   B/HOME: Back");
-        int lw = 228;
-        fb_fill_rect_rgb(fb, lw, 32, 1, 416, th->border);
-        fb_draw_hd_text(fb, &FONT_XS, 12, 42, lw - 24, g_mail_status, th->accent);
-        fb_fill_rect_rgb(fb, 0, 62, lw, 1, th->border);
-        for (int i = 0; i < g_mail_count; i++) {
-            int ry = 64 + i * 56;
-            int sel = (i == g_mail_cursor);
-            if (sel) fb_fill_rect_rgb(fb, 0, ry, lw, 54, th->accent);
-            fb_fill_rect_rgb(fb, 0, ry + 54, lw, 1, th->border);
-            fb_draw_hd_text(fb, &FONT_SM, 10, ry + 8, lw - 20, g_mail[i].subject, sel ? th->bg : th->text);
-            fb_draw_hd_text(fb, &FONT_XS, 10, ry + 30, lw - 20, g_mail[i].from, sel ? th->bg : th->dim);
+        mail_load_conf();
+        if (g_mail_view == MAIL_SIGNIN) {
+            draw_app_chrome(fb, "EMAIL SIGN IN",
+                            g_mail_signed_in
+                                ? "U/D: Field   L/R: Provider   A: Edit/Sign In   B: Inbox   HOME: Exit"
+                                : "U/D: Field   L/R: Provider   A: Edit/Sign In   HOME: Exit");
+            int cx = 42, cy = 18, cw = fb->width - 84, ch = 444;
+            fb_fill_rrect(fb, cx, cy, cw, ch, 14, th->panel);
+            fb_draw_rrect(fb, cx, cy, cw, ch, 14, th->border);
+
+            fb_blit_alpha(fb, cx + 22, cy + 18, APP_ICON_SZ, APP_ICON_SZ, ICON_METRO_EMAIL, th->accent);
+            fb_draw_hd_text(fb, &FONT_MD, cx + 60, cy + 16, 260, "SIGN IN TO EMAIL", th->text);
+            fb_draw_hd_text(fb, &FONT_XS, cx + 60, cy + 40, cw - 82, "Real IMAPS (TLS 993) Inbox Client", th->dim);
+            fb_fill_rect_rgb(fb, cx + 20, cy + 62, cw - 40, 1, th->border);
+
+            const char *flabels[4] = { "PROVIDER", "EMAIL ADDRESS", "PASSWORD / APP PASSWORD", "IMAP SERVER" };
+            char masked[64];
+            size_t plen = strlen(g_mail_pass);
+            size_t mn = plen < 24 ? plen : 24;
+            memset(masked, '*', mn);
+            masked[mn] = '\0';
+
+            for (int f = 0; f < 4; f++) {
+                int fy = cy + 74 + f * 62;
+                int sel = (g_mail_form_sel == f);
+                fb_draw_hd_text(fb, &FONT_XS, cx + 22, fy, cw - 44, flabels[f], sel ? th->accent : th->dim);
+                fb_fill_rrect(fb, cx + 22, fy + 16, cw - 44, 38, 8, sel ? th->card_hi : th->card);
+                fb_draw_rrect(fb, cx + 22, fy + 16, cw - 44, 38, 8, sel ? th->accent : th->border);
+                if (f == 0) {
+                    char pval[64];
+                    snprintf(pval, sizeof(pval), "<  %s  >", MAIL_PROVIDERS[g_mail_provider].name);
+                    fb_draw_hd_text(fb, &FONT_SM, cx + 34, hd_center_y(&FONT_SM, fy + 16, 38), cw - 140, pval, sel ? th->accent : th->text);
+                    fb_draw_hd_text(fb, &FONT_XS, cx + cw - 110, hd_center_y(&FONT_XS, fy + 16, 38), 80, "L/R Switch", th->dim);
+                } else if (f == 1) {
+                    const char *v = g_mail_user[0] ? g_mail_user : "you@gmail.com";
+                    fb_draw_hd_text(fb, &FONT_SM, cx + 34, hd_center_y(&FONT_SM, fy + 16, 38), cw - 110, v, g_mail_user[0] ? th->text : th->dim);
+                    if (sel) fb_draw_hd_text(fb, &FONT_XS, cx + cw - 82, hd_center_y(&FONT_XS, fy + 16, 38), 54, "A: Type", th->accent);
+                } else if (f == 2) {
+                    const char *v = masked[0] ? masked : "Enter password or 16-char App Password";
+                    fb_draw_hd_text(fb, &FONT_SM, cx + 34, hd_center_y(&FONT_SM, fy + 16, 38), cw - 110, v, masked[0] ? th->text : th->dim);
+                    if (sel) fb_draw_hd_text(fb, &FONT_XS, cx + cw - 82, hd_center_y(&FONT_XS, fy + 16, 38), 54, "A: Type", th->accent);
+                } else {
+                    fb_draw_hd_text(fb, &FONT_SM, cx + 34, hd_center_y(&FONT_SM, fy + 16, 38), cw - 110, g_mail_server, th->text);
+                    if (sel) fb_draw_hd_text(fb, &FONT_XS, cx + cw - 82, hd_center_y(&FONT_XS, fy + 16, 38), 54, "A: Edit", th->accent);
+                }
+            }
+
+            const char *note = g_mail_err[0] ? g_mail_err : MAIL_PROVIDERS[g_mail_provider].hint;
+            fb_draw_hd_wrapped(fb, &FONT_XS, cx + 22, cy + 328, cw - 44, cy + 368, note, g_mail_err[0] ? th->warn : th->dim, 0);
+
+            int by = cy + 382;
+            int btn_w = g_mail_signed_in ? (cw - 56) / 2 : (cw - 44);
+            int ssel = (g_mail_form_sel == 4);
+            fb_fill_rrect(fb, cx + 22, by, btn_w, 42, 8, ssel ? th->accent : th->card_hi);
+            fb_draw_rrect(fb, cx + 22, by, btn_w, 42, 8, th->accent);
+            const char *slbl = "SIGN IN & SYNC INBOX";
+            int slw = hd_text_width(&FONT_SM, slbl);
+            fb_draw_hd_text(fb, &FONT_SM, cx + 22 + (btn_w - slw) / 2, hd_center_y(&FONT_SM, by, 42), btn_w - 16, slbl, ssel ? th->bg : th->accent);
+
+            if (g_mail_signed_in) {
+                int osel = (g_mail_form_sel == 5);
+                int ox = cx + 34 + btn_w;
+                fb_fill_rrect(fb, ox, by, btn_w, 42, 8, osel ? th->warn : th->card);
+                fb_draw_rrect(fb, ox, by, btn_w, 42, 8, osel ? th->warn : th->border);
+                const char *olbl = "SIGN OUT";
+                int olw = hd_text_width(&FONT_SM, olbl);
+                fb_draw_hd_text(fb, &FONT_SM, ox + (btn_w - olw) / 2, hd_center_y(&FONT_SM, by, 42), btn_w - 16, olbl, osel ? th->bg : th->warn);
+            }
+        } else if (g_mail_view == MAIL_READER && g_mail_count > 0) {
+            draw_app_chrome(fb, "EMAIL READER", "U/D: Scroll   L2/R2: Page   B: Inbox   Y: Reload   HOME: Exit");
+            MailMsg *m = &g_mail[g_mail_cursor];
+            fb_fill_rrect(fb, 14, 12, fb->width - 28, 64, 10, th->card);
+            fb_draw_rrect(fb, 14, 12, fb->width - 28, 64, 10, th->border);
+            fb_draw_hd_text(fb, &FONT_MD, 26, 20, fb->width - 52, m->subject, th->text);
+            char meta[140];
+            snprintf(meta, sizeof(meta), "%s   |   %s", m->from, m->date);
+            fb_draw_hd_text(fb, &FONT_XS, 26, 48, fb->width - 52, meta, th->accent);
+            fb_draw_hd_wrapped(fb, &FONT_SM, 20, 88, fb->width - 40, 468, m->body, th->text, g_mail_scroll);
+        } else {
+            draw_app_chrome(fb, "EMAIL INBOX", "U/D: Message   A: Read Full   Y: Sync   X: Account   HOME: Exit");
+            int lw = 252;
+            fb_fill_rect_rgb(fb, lw, 0, 1, fb->height, th->border);
+            fb_draw_hd_text(fb, &FONT_XS, 12, 12, lw - 24, g_mail_user[0] ? g_mail_user : "INBOX", th->accent);
+            fb_draw_hd_text(fb, &FONT_XS, 12, 28, lw - 24, g_mail_status, th->dim);
+            fb_fill_rect_rgb(fb, 0, 46, lw, 1, th->border);
+
+            if (g_mail_count == 0) {
+                fb_draw_hd_wrapped(fb, &FONT_SM, 14, 62, lw - 28, 300,
+                                   "No messages loaded yet.\n\nPress Y to sync inbox or X for Account settings.", th->dim, 0);
+                int rx = lw + 18, rw = fb->width - rx - 16;
+                fb_draw_hd_text(fb, &FONT_MD, rx, 20, rw, "Inbox Ready", th->text);
+                fb_draw_hd_wrapped(fb, &FONT_SM, rx, 56, rw, 360,
+                                   g_mail_err[0] ? g_mail_err : "Press Y to fetch latest emails over IMAPS, or press X to change account / sign out.",
+                                   g_mail_err[0] ? th->warn : th->dim, 0);
+            } else {
+                int vis = 7;
+                int start = (g_mail_cursor >= vis) ? (g_mail_cursor - vis + 1) : 0;
+                for (int i = 0; i < vis && (start + i) < g_mail_count; i++) {
+                    int idx = start + i;
+                    int ry = 50 + i * 61;
+                    int sel = (idx == g_mail_cursor);
+                    if (sel) fb_fill_rect_rgb(fb, 0, ry, lw, 59, th->accent);
+                    fb_fill_rect_rgb(fb, 0, ry + 59, lw, 1, th->border);
+                    int tx = 10;
+                    if (g_mail[idx].unread) {
+                        fb_fill_circle(fb, 11, ry + 16, 3, sel ? th->bg : th->accent);
+                        tx = 20;
+                    }
+                    int dw = hd_text_width(&FONT_XS, g_mail[idx].date);
+                    fb_draw_hd_text(fb, &FONT_XS, lw - dw - 8, ry + 10, dw + 4, g_mail[idx].date, sel ? th->bg : th->dim);
+                    fb_draw_hd_text(fb, &FONT_SM, tx, ry + 8, lw - tx - dw - 14, g_mail[idx].from, sel ? th->bg : th->text);
+                    fb_draw_hd_text(fb, &FONT_XS, tx, ry + 32, lw - tx - 10, g_mail[idx].subject, sel ? th->bg : th->dim);
+                }
+
+                int rx = lw + 16, rw = fb->width - rx - 14;
+                MailMsg *m = &g_mail[g_mail_cursor];
+                fb_draw_hd_text(fb, &FONT_MD, rx, 14, rw, m->subject, th->text);
+                char fhdr[140];
+                snprintf(fhdr, sizeof(fhdr), "From: %s   |   %s", m->from, m->date);
+                fb_draw_hd_text(fb, &FONT_XS, rx, 44, rw, fhdr, th->accent);
+                fb_fill_rect_rgb(fb, rx, 64, rw, 1, th->border);
+                fb_draw_hd_wrapped(fb, &FONT_SM, rx, 76, rw, 468, m->body, th->text, 0);
+            }
         }
-        int rx = lw + 16, rw = fb->width - rx - 14;
-        MailMsg *m = &g_mail[g_mail_cursor];
-        fb_draw_hd_text(fb, &FONT_MD, rx, 42, rw, m->subject, th->text);
-        char fhdr[96];
-        snprintf(fhdr, sizeof(fhdr), "From: %s   |   %s", m->from, m->date);
-        fb_draw_hd_text(fb, &FONT_XS, rx, 70, rw, fhdr, th->accent);
-        fb_fill_rect_rgb(fb, rx, 90, rw, 1, th->border);
-        fb_draw_hd_wrapped(fb, &FONT_SM, rx, 102, rw, 436, m->body, th->text, 0);
     } else if (sub == SUB_BIBLE) {
-        draw_app_chrome(fb, "BIBLE", "L/R: Chapter   U/D: Scroll   Y: Bookmark   B/HOME: Back");
-        const BibleChap *c = &BIBLE_CHAPS[g_bible_idx];
-        char hdr[96];
-        snprintf(hdr, sizeof(hdr), "%s - %s%s", c->title, c->ref, (g_bible_idx == g_bible_bookmark) ? "  [BOOKMARK]" : "");
-        fb_draw_hd_text(fb, &FONT_MD, mx, 42, mw - 80, hdr, th->accent);
-        char pg[24];
-        snprintf(pg, sizeof(pg), "%d / 7", g_bible_idx + 1);
-        int pw = hd_text_width(&FONT_XS, pg);
-        fb_draw_hd_text(fb, &FONT_XS, mx + mw - pw, 46, pw + 4, pg, th->dim);
-        fb_fill_rect_rgb(fb, mx, 68, mw, 1, th->border);
-        fb_draw_hd_wrapped(fb, &FONT_MD, mx, 80, mw, 436, c->text, th->text, g_bible_scroll);
-    } else if (sub == SUB_WEATHER) {
-        draw_app_chrome(fb, "WEATHER", "Y: Refresh Live   X: Change City   B/HOME: Back");
-        fb_draw_hd_text(fb, &FONT_XS, mx, 44, mw, g_wx_status, th->accent);
-        fb_draw_hd_text(fb, &FONT_LG, mx, 68, mw, g_wx_loc, th->text);
-        fb_fill_rect_rgb(fb, mx, 108, mw, 116, th->card);
-        fb_draw_rrect(fb, mx, 108, mw, 116, 0, th->accent);
-        fb_draw_hd_text(fb, &FONT_LG, mx + 20, 128, 240, g_wx_temp, th->accent);
-        fb_draw_hd_text(fb, &FONT_MD, mx + 20, 168, mw - 40, g_wx_cond, th->text);
-        char line[96];
-        snprintf(line, sizeof(line), "Feels Like: %s   |   Humidity: %s   |   Wind: %s", g_wx_feels, g_wx_hum, g_wx_wind);
-        fb_fill_rect_rgb(fb, mx, 240, mw, 52, th->panel);
-        fb_draw_rrect(fb, mx, 240, mw, 52, 0, th->border);
-        fb_draw_hd_text(fb, &FONT_SM, mx + 14, hd_center_y(&FONT_SM, 240, 52), mw - 28, line, th->text);
-        fb_draw_hd_text(fb, &FONT_XS, mx, 316, mw, "Live data fetched over Wi-Fi via wttr.in. Press X to enter any city.", th->dim);
-    } else if (sub == SUB_CLOCK) {
-        draw_app_chrome(fb, "WORLD CLOCK", "A: Start/Stop Watch   Y: Lap   X: Reset   B/HOME: Back");
-        time_t now = time(NULL);
-        const char *zones[6] = { "LOCAL", "SAN FRANCISCO", "NEW YORK", "LONDON (UTC)", "TOKYO", "SYDNEY" };
-        const int offs[6] = { 99, -8, -5, 0, 9, 11 };
-        for (int i = 0; i < 6; i++) {
-            int col = i % 3;
-            int row = i / 3;
-            int cx = 16 + col * 204;
-            int cy = 44 + row * 98;
-            fb_fill_rect_rgb(fb, cx, cy, 196, 88, i == 0 ? th->card_hi : th->card);
-            fb_draw_rrect(fb, cx, cy, 196, 88, 0, i == 0 ? th->accent : th->border);
-            fb_draw_hd_text(fb, &FONT_XS, cx + 12, cy + 10, 172, zones[i], i == 0 ? th->accent : th->dim);
-            time_t zt = (offs[i] == 99) ? now : (now + offs[i] * 3600);
-            struct tm *tm = (offs[i] == 99) ? localtime(&zt) : gmtime(&zt);
-            char tb[24];
-            snprintf(tb, sizeof(tb), "%02d:%02d:%02d", tm ? tm->tm_hour : 0, tm ? tm->tm_min : 0, tm ? tm->tm_sec : 0);
-            fb_draw_hd_text(fb, &FONT_LG, cx + 12, cy + 38, 172, tb, th->text);
+        if (!g_bible_ready) bible_init();
+        const BibleTheme *bt = &BIBLE_THEMES[g_bible_theme];
+        bible_blit_paper(fb);
+
+        if (g_bible_mode == 0) {
+            app_set_hint("HOLY BIBLE",
+                         "L/R or U/D: Flip Page   L1/R1: Chapter   A: Books   L2/R2: Font Size   X: Paper Theme   Y: Ribbon Bookmark   START: Go Bookmark   HOME: Exit");
+            const char *bname = g_bible_ready ? g_bible_books[g_bible_book].name : "Bible";
+            int is_bm = (g_bible_book == g_bible_bm_book && g_bible_chap == g_bible_bm_chap);
+            int p_idx = g_bible_page;
+            if (p_idx < 0) p_idx = 0;
+            if (p_idx >= g_bible_page_cnt) p_idx = g_bible_page_cnt - 1;
+            BiblePage *pg = &g_bible_pages[p_idx];
+
+            if (pg->is_plate) {
+                int ill_idx = bible_find_illus(g_bible_book, g_bible_chap);
+                bible_ensure_plate(ill_idx);
+                const BibleIllus *bi = &BIBLE_ILLUS[ill_idx];
+
+                int box_x = 28, box_y = 28, box_w = 286, box_h = 398;
+                fb_fill_rect_rgb(fb, box_x, box_y, box_w, box_h, bt->card);
+                fb_draw_rrect(fb, box_x - 3, box_y - 3, box_w + 6, box_h + 6, 0, bt->gold);
+                fb_draw_rrect(fb, box_x, box_y, box_w, box_h, 0, bt->gold);
+
+                if (g_bible_plate_gray && g_bible_plate_w > 0 && g_bible_plate_h > 0) {
+                    int max_pw = box_w - 14;
+                    int max_ph = box_h - 14;
+                    float sx = (float)max_pw / (float)g_bible_plate_w;
+                    float sy = (float)max_ph / (float)g_bible_plate_h;
+                    float sc = sx < sy ? sx : sy;
+                    int dw = (int)((float)g_bible_plate_w * sc + 0.5f);
+                    int dh = (int)((float)g_bible_plate_h * sc + 0.5f);
+                    if (dw < 1) dw = 1;
+                    if (dh < 1) dh = 1;
+                    int dx = box_x + (box_w - dw) / 2;
+                    int dy = box_y + (box_h - dh) / 2;
+                    bible_blit_engraving(fb, dx, dy, dw, dh, g_bible_plate_gray, g_bible_plate_w, g_bible_plate_h, bt);
+                    fb_draw_rrect(fb, dx - 1, dy - 1, dw + 2, dh + 2, 0, bt->gold);
+                }
+
+                int rx = 336, rw = 276;
+                const char *test_lbl = (g_bible_books[g_bible_book].testament == 0) ? "OLD TESTAMENT" : "NEW TESTAMENT";
+                int tlw = bible_text_width(&BIBLE_FONT_META, test_lbl);
+                bible_draw_text(fb, &BIBLE_FONT_META, rx + (rw - tlw) / 2, 46, rw, test_lbl, bt->gold);
+
+                int bnw = bible_text_width(&BIBLE_FONT_TITLE, bname);
+                int bnx = rx + (bnw < rw ? (rw - bnw) / 2 : 0);
+                bible_draw_text(fb, &BIBLE_FONT_TITLE, bnx, 76, rw, bname, bt->ink);
+
+                bible_draw_ornament(fb, rx + rw / 2, 126, 92, bt->gold);
+
+                char ch_lbl[48];
+                snprintf(ch_lbl, sizeof(ch_lbl), (g_bible_book == 18) ? "Psalm %d" : "Chapter %d", g_bible_chap + 1);
+                int clw = bible_text_width(&BIBLE_FONT_16, ch_lbl);
+                bible_draw_text(fb, &BIBLE_FONT_16, rx + (rw - clw) / 2, 142, rw, ch_lbl, bt->crimson);
+
+                int ptw = bible_text_width(&BIBLE_FONT_ITAL, bi->title);
+                if (ptw <= rw) {
+                    bible_draw_text(fb, &BIBLE_FONT_ITAL, rx + (rw - ptw) / 2, 186, rw, bi->title, bt->ink);
+                } else {
+                    bible_draw_wrapped(fb, &BIBLE_FONT_ITAL, rx, 182, rw, 232, bi->title, bt->ink);
+                }
+                int paw = bible_text_width(&BIBLE_FONT_META, bi->artist);
+                bible_draw_text(fb, &BIBLE_FONT_META, rx + (paw < rw ? (rw - paw) / 2 : 0), 214, rw, bi->artist, bt->muted);
+
+                if (g_bible_excerpt[0]) {
+                    char eq[272];
+                    snprintf(eq, sizeof(eq), "\"%s\"", g_bible_excerpt);
+                    int q_lines = 1;
+                    int qx = 0;
+                    const char *qs = eq;
+                    while (*qs) {
+                        while (*qs == ' ' && qx == 0) qs++;
+                        const char *qe = qs;
+                        while (*qe && *qe != ' ') qe++;
+                        int qw = bible_span_width(&BIBLE_FONT_ITAL, qs, (size_t)(qe - qs));
+                        if (qx > 0 && qx + qw > rw - 16) { qx = 0; q_lines++; }
+                        qx += qw + bible_char_adv(&BIBLE_FONT_ITAL, ' ');
+                        qs = (*qe == ' ') ? (qe + 1) : qe;
+                    }
+                    if (q_lines > 6) q_lines = 6;
+                    int bar_h = q_lines * BIBLE_FONT_ITAL.line_h + 6;
+                    fb_fill_rect_alpha(fb, rx + 2, 250, 2, bar_h, bt->gold, 195);
+                    bible_draw_wrapped(fb, &BIBLE_FONT_ITAL, rx + 14, 252, rw - 16, 404, eq, bt->ink);
+                }
+
+                char folio[64];
+                snprintf(folio, sizeof(folio), "Plate  -  1 of %d   |   %s", g_bible_page_cnt, bible_font_label());
+                int fw = bible_text_width(&BIBLE_FONT_META, folio);
+                bible_draw_text(fb, &BIBLE_FONT_META, (fb->width - fw) / 2, 444, 420, folio, bt->muted);
+                if (is_bm) bible_draw_ribbon(fb, fb->width - 34, 46, bt->crimson);
+            } else {
+                const BibleFont *bf = bible_body_font();
+                const int left_x = 44;
+                const int sp_w = bible_char_adv(bf, ' ');
+                const int poetry = bible_is_poetry_book(g_bible_book);
+
+                char run_hdr[64];
+                snprintf(run_hdr, sizeof(run_hdr), "%s  -  %s %d", bname, (g_bible_book == 18) ? "Psalm" : "Chapter", g_bible_chap + 1);
+                bible_draw_text(fb, &BIBLE_FONT_META, left_x, 14, 380, run_hdr, bt->muted);
+
+                char meta_r[64];
+                snprintf(meta_r, sizeof(meta_r), "%s  |  %s", bible_font_label(), bt->name);
+                int mrw = bible_text_width(&BIBLE_FONT_META, meta_r);
+                int r_pad = is_bm ? 48 : 44;
+                bible_draw_text(fb, &BIBLE_FONT_META, fb->width - r_pad - mrw, 14, mrw + 6, meta_r, bt->muted);
+                fb_fill_rect_alpha(fb, left_x, 38, fb->width - left_x * 2, 1, bt->gold, 150);
+
+                if (pg->drop_ch) {
+                    char dc[2] = { pg->drop_ch, '\0' };
+                    bible_draw_text(fb, &BIBLE_FONT_DROP, left_x, pg->drop_y - 7, pg->drop_w + 4, dc, bt->crimson);
+                }
+
+                for (int li = 0; li < pg->line_count; li++) {
+                    BibleLine *ln = &g_bible_lines[pg->line_start + li];
+                    int x0 = left_x + ln->x_off;
+                    int y0 = ln->y_off;
+
+                    int skip_first_sp = (ln->w_count > 1 && (g_bible_words[ln->w_start].flags & 2) && g_bible_words[ln->w_start].len <= 1);
+                    int natural_w = 0;
+                    for (int k = 0; k < ln->w_count; k++) {
+                        BibleWord *bw = &g_bible_words[ln->w_start + k];
+                        int vw = 0;
+                        if (bw->vnum > 0 && !(bw->flags & 2)) {
+                            char vb[8];
+                            snprintf(vb, sizeof(vb), "%u", (unsigned)bw->vnum);
+                            vw = bible_text_width(&BIBLE_FONT_VNUM, vb) + 4;
+                            if (k > 0) vw += 6;
+                        }
+                        const char *wp = (bw->flags & 2) ? (bw->ptr + 1) : bw->ptr;
+                        size_t wl = (bw->flags & 2) ? (bw->len > 0 ? (size_t)(bw->len - 1) : 0) : (size_t)bw->len;
+                        natural_w += vw + bible_span_width(bf, wp, wl);
+                        if (k > 0 && !(k == 1 && skip_first_sp)) natural_w += sp_w;
+                    }
+
+                    int gaps = (int)ln->w_count - 1 - (skip_first_sp ? 1 : 0);
+                    int extra = 0;
+                    if (!poetry && !(ln->flags & 1) && gaps > 0) {
+                        int diff = ln->max_w - natural_w;
+                        if (diff > 0 && diff < 96) extra = diff;
+                    }
+
+                    int cx = x0;
+                    int gap_i = 0;
+                    for (int k = 0; k < ln->w_count; k++) {
+                        BibleWord *bw = &g_bible_words[ln->w_start + k];
+                        if (k > 0 && !(k == 1 && skip_first_sp)) {
+                            int g_add = sp_w;
+                            if (extra > 0) {
+                                g_add += extra / gaps + (gap_i < (extra % gaps) ? 1 : 0);
+                            }
+                            gap_i++;
+                            cx += g_add;
+                        }
+                        if (bw->vnum > 0 && !(bw->flags & 2)) {
+                            if (k > 0) cx += 6;
+                            char vb[8];
+                            snprintf(vb, sizeof(vb), "%u", (unsigned)bw->vnum);
+                            bible_draw_text(fb, &BIBLE_FONT_VNUM, cx, y0 - 2, 48, vb, bt->crimson);
+                            cx += bible_text_width(&BIBLE_FONT_VNUM, vb) + 4;
+                        }
+                        const char *wp = (bw->flags & 2) ? (bw->ptr + 1) : bw->ptr;
+                        size_t wl = (bw->flags & 2) ? (bw->len > 0 ? (size_t)(bw->len - 1) : 0) : (size_t)bw->len;
+                        if (wl > 0) {
+                            bible_draw_span(fb, bf, cx, y0, fb->width - cx - 24, wp, wl, bt->ink);
+                            cx += bible_span_width(bf, wp, wl);
+                        }
+                    }
+                }
+
+                bible_draw_ornament(fb, fb->width / 2, 438, 64, bt->gold);
+                char folio[64];
+                snprintf(folio, sizeof(folio), "%d of %d", p_idx + 1, g_bible_page_cnt);
+                int fw = bible_text_width(&BIBLE_FONT_META, folio);
+                bible_draw_text(fb, &BIBLE_FONT_META, (fb->width - fw) / 2, 448, 220, folio, bt->muted);
+
+                if (is_bm && g_bible_page == g_bible_bm_page) {
+                    bible_draw_ribbon(fb, fb->width - 34, 52, bt->crimson);
+                } else if (is_bm) {
+                    bible_draw_ribbon(fb, fb->width - 34, 32, bt->crimson);
+                }
+            }
+        } else {
+            app_set_hint("HOLY BIBLE  |  INDEX",
+                         g_bible_mode == 1
+                             ? "U/D: Book   L1/R1: OT/NT   A: Chapters   START: Go Bookmark   X: Paper Theme   B: Reader   HOME: Exit"
+                             : "D-Pad: Chapter   A: Open Chapter   B: Books   HOME: Exit");
+            int lw = 244;
+            fb_fill_rect_alpha(fb, lw, 12, 1, fb->height - 24, bt->gold, 160);
+            const char *t_hdr = (g_bible_pick_book < 39) ? "Old Testament" : "New Testament";
+            bible_draw_text(fb, &BIBLE_FONT_16, 26, 12, lw - 34, t_hdr, bt->crimson);
+            fb_fill_rect_alpha(fb, 22, 44, lw - 30, 1, bt->gold, 140);
+
+            int vis_b = 12;
+            int start_b = g_bible_pick_book - vis_b / 2;
+            if (start_b < 0) start_b = 0;
+            if (start_b + vis_b > g_bible_book_cnt) start_b = g_bible_book_cnt - vis_b;
+            if (start_b < 0) start_b = 0;
+            for (int i = 0; i < vis_b && (start_b + i) < g_bible_book_cnt; i++) {
+                int bi = start_b + i;
+                int ry = 50 + i * 35;
+                int sel = (bi == g_bible_pick_book);
+                if (sel) {
+                    fb_fill_rrect(fb, 18, ry, lw - 24, 32, 4, g_bible_mode == 1 ? bt->crimson : bt->card_hi);
+                }
+                const uint8_t *tcol = (sel && g_bible_mode == 1) ? bt->paper : bt->ink;
+                const uint8_t *mcol = (sel && g_bible_mode == 1) ? bt->paper_dark : bt->muted;
+                if (bi == g_bible_bm_book) {
+                    fb_fill_circle_f(fb, 26.0f, (float)(ry + 16), 3.0f, (sel && g_bible_mode == 1) ? bt->paper : bt->crimson, 255);
+                }
+                bible_draw_text(fb, &BIBLE_FONT_14, 34, ry + 3, lw - 76, g_bible_books[bi].name, tcol);
+                char ccnt_s[16];
+                snprintf(ccnt_s, sizeof(ccnt_s), "%d", g_bible_books[bi].chap_cnt);
+                int cw2 = bible_text_width(&BIBLE_FONT_META, ccnt_s);
+                bible_draw_text(fb, &BIBLE_FONT_META, lw - cw2 - 14, ry + 8, cw2 + 4, ccnt_s, mcol);
+            }
+
+            int rx = lw + 18, rw = fb->width - rx - 22;
+            int cc = g_bible_ready ? g_bible_books[g_bible_pick_book].chap_cnt : 1;
+            bible_draw_text(fb, &BIBLE_FONT_TITLE, rx, 10, rw, g_bible_books[g_bible_pick_book].name, bt->ink);
+            char csub[48];
+            snprintf(csub, sizeof(csub), "%d %s", cc, (cc == 1) ? "Chapter" : "Chapters");
+            bible_draw_text(fb, &BIBLE_FONT_ITAL, rx, 44, rw, csub, bt->muted);
+            fb_fill_rect_alpha(fb, rx, 68, rw, 1, bt->gold, 140);
+
+            int cols = 7;
+            int rows_vis = 8;
+            int cell_w = (rw - (cols - 1) * 6) / cols;
+            int cell_h = 42;
+            int cur_row = g_bible_pick_chap / cols;
+            int start_row = cur_row - rows_vis / 2;
+            int total_rows = (cc + cols - 1) / cols;
+            if (start_row < 0) start_row = 0;
+            if (start_row + rows_vis > total_rows) start_row = total_rows - rows_vis;
+            if (start_row < 0) start_row = 0;
+
+            for (int r = 0; r < rows_vis; r++) {
+                for (int c = 0; c < cols; c++) {
+                    int ci = (start_row + r) * cols + c;
+                    if (ci >= cc) break;
+                    int gx = rx + c * (cell_w + 6);
+                    int gy = 78 + r * (cell_h + 6);
+                    int sel = (g_bible_mode == 2 && ci == g_bible_pick_chap);
+                    int is_cur = (g_bible_pick_book == g_bible_book && ci == g_bible_chap);
+                    fb_fill_rrect(fb, gx, gy, cell_w, cell_h, 4, sel ? bt->crimson : (is_cur ? bt->card_hi : bt->card));
+                    fb_draw_rrect(fb, gx, gy, cell_w, cell_h, 4, sel ? bt->crimson : (is_cur ? bt->gold : bt->paper_dark));
+                    char num[8];
+                    snprintf(num, sizeof(num), "%d", ci + 1);
+                    int nw = bible_text_width(&BIBLE_FONT_14, num);
+                    bible_draw_text(fb, &BIBLE_FONT_14, gx + (cell_w - nw) / 2, gy + (cell_h - BIBLE_FONT_14.line_h) / 2,
+                                    cell_w, num, sel ? bt->paper : bt->ink);
+                }
+            }
         }
+    } else if (sub == SUB_WEATHER) {
+        wx_populate_defaults();
+        draw_app_chrome(fb, "WEATHER", "L/R: Hourly   A/X: City   B: Auto Wi-Fi   Y: Refresh   HOME: Exit");
+
+        uint8_t sky_top[3] = { 26, 98, 178 };
+        uint8_t sky_bot[3] = { 72, 152, 222 };
+        if (g_wx_cur_code >= 95) {
+            sky_top[0] = 20; sky_top[1] = 26; sky_top[2] = 48;
+            sky_bot[0] = 46; sky_bot[1] = 54; sky_bot[2] = 82;
+        } else if ((g_wx_cur_code >= 51 && g_wx_cur_code <= 67) || (g_wx_cur_code >= 80 && g_wx_cur_code <= 82)) {
+            sky_top[0] = 30; sky_top[1] = 48; sky_top[2] = 74;
+            sky_bot[0] = 58; sky_bot[1] = 82; sky_bot[2] = 112;
+        } else if ((g_wx_cur_code >= 71 && g_wx_cur_code <= 77) || g_wx_cur_code == 85 || g_wx_cur_code == 86) {
+            sky_top[0] = 74; sky_top[1] = 104; sky_top[2] = 140;
+            sky_bot[0] = 122; sky_bot[1] = 152; sky_bot[2] = 184;
+        } else if (g_wx_cur_code == 3 || g_wx_cur_code == 45 || g_wx_cur_code == 48) {
+            sky_top[0] = 52; sky_top[1] = 66; sky_top[2] = 86;
+            sky_bot[0] = 82; sky_bot[1] = 98; sky_bot[2] = 118;
+        } else if (!g_wx_cur_is_day) {
+            sky_top[0] = 11; sky_top[1] = 18; sky_top[2] = 42;
+            sky_bot[0] = 28; sky_bot[1] = 44; sky_bot[2] = 84;
+        } else if (g_wx_cur_code == 2) {
+            sky_top[0] = 42; sky_top[1] = 90; sky_top[2] = 146;
+            sky_bot[0] = 88; sky_bot[1] = 136; sky_bot[2] = 182;
+        }
+        fb_fill_grad_v(fb, 0, 0, fb->width, fb->height, sky_top, sky_bot);
+
+        const uint8_t white[3] = { 250, 252, 255 };
+        const uint8_t soft[3] = { 206, 224, 244 };
+        const uint8_t cyan[3] = { 122, 222, 255 };
+        const uint8_t glass[3] = { 12, 24, 44 };
+        const uint8_t track[3] = { 8, 16, 30 };
+
+        fb_draw_hd_text(fb, &FONT_XS, 20, 14, 260, g_wx_status, cyan);
+        fb_draw_hd_text(fb, &FONT_MD, 20, 32, 460, g_wx_loc, white);
+
+        char tbig[16];
+        snprintf(tbig, sizeof(tbig), "%do", g_wx_cur_temp);
+        int btw = fb_draw_big_text(fb, 20, 62, 28.0f, 54.0f, 4.8f, tbig, white);
+        int info_x = 34 + btw;
+        if (info_x < 134) info_x = 134;
+        fb_draw_hd_text(fb, &FONT_MD, info_x, 62, 340, g_wx_cond, white);
+
+        fb_draw_hd_text(fb, &FONT_SM, info_x, 88, 22, "H:", soft);
+        fb_draw_deg_temp(fb, &FONT_SM, info_x + 20, 88, g_wx_today_hi, white);
+        fb_draw_hd_text(fb, &FONT_SM, info_x + 68, 88, 22, "L:", soft);
+        fb_draw_deg_temp(fb, &FONT_SM, info_x + 88, 88, g_wx_today_lo, soft);
+
+        char det[96];
+        snprintf(det, sizeof(det), "Feels %d F   |   Humidity %d%%   |   Wind %d mph",
+                 g_wx_cur_feels, g_wx_cur_hum, g_wx_cur_wind);
+        fb_draw_hd_text(fb, &FONT_XS, info_x, 112, 355, det, soft);
+
+        wx_draw_icon(fb, 558.0f, 70.0f, 82.0f, g_wx_cur_code, g_wx_cur_is_day);
+
+        int hx = 14, hy = 138, hw = 612, hh = 122;
+        fb_fill_rrect_alpha(fb, hx, hy, hw, hh, 12, glass, 96);
+        fb_draw_rrect_alpha(fb, hx, hy, hw, hh, 12, white, 42);
+        fb_draw_hd_text(fb, &FONT_XS, hx + 12, hy + 8, 200, "TODAY HOURLY FORECAST", soft);
+        char hpg[32];
+        int hvis = 8;
+        int hmax_s = g_wx_hour_cnt > hvis ? (g_wx_hour_cnt - hvis) : 0;
+        if (g_wx_hour_scroll > hmax_s) g_wx_hour_scroll = hmax_s;
+        if (g_wx_hour_scroll < 0) g_wx_hour_scroll = 0;
+        snprintf(hpg, sizeof(hpg), "< %d-%d / %dh >",
+                 g_wx_hour_scroll + 1,
+                 (g_wx_hour_scroll + hvis < g_wx_hour_cnt) ? (g_wx_hour_scroll + hvis) : g_wx_hour_cnt,
+                 g_wx_hour_cnt);
+        int hpw = hd_text_width(&FONT_XS, hpg);
+        fb_draw_hd_text(fb, &FONT_XS, hx + hw - hpw - 12, hy + 8, hpw + 4, hpg, soft);
+        fb_fill_rect_alpha(fb, hx + 10, hy + 25, hw - 20, 1, white, 38);
+
+        int col_w = (hw - 20) / hvis;
+        for (int i = 0; i < hvis && (g_wx_hour_scroll + i) < g_wx_hour_cnt; i++) {
+            const WxHour *hr = &g_wx_hours[g_wx_hour_scroll + i];
+            int cx = hx + 10 + i * col_w + col_w / 2;
+            if (g_wx_hour_scroll + i == 0) {
+                fb_fill_rrect_alpha(fb, hx + 12 + i * col_w, hy + 30, col_w - 4, hh - 37, 8, white, 24);
+            }
+            int lw = hd_text_width(&FONT_XS, hr->label);
+            fb_draw_hd_text(fb, &FONT_XS, cx - lw / 2, hy + 33, col_w, hr->label,
+                            (g_wx_hour_scroll + i == 0) ? white : soft);
+            wx_draw_icon(fb, (float)cx, (float)(hy + 66), 26.0f, hr->code, hr->is_day);
+            if (hr->pop >= 15) {
+                char ps[8];
+                snprintf(ps, sizeof(ps), "%d%%", hr->pop);
+                int pw = hd_text_width(&FONT_XS, ps);
+                fb_draw_hd_text(fb, &FONT_XS, cx - pw / 2, hy + 82, col_w, ps, cyan);
+            }
+            char ts[8];
+            snprintf(ts, sizeof(ts), "%d", hr->temp);
+            int tw = hd_text_width(&FONT_SM, ts);
+            fb_draw_deg_temp(fb, &FONT_SM, cx - (tw + 6) / 2, hy + 98, hr->temp, white);
+        }
+
+        int dx = 14, dy = 272, dw = 612, dh = 194;
+        fb_fill_rrect_alpha(fb, dx, dy, dw, dh, 12, glass, 96);
+        fb_draw_rrect_alpha(fb, dx, dy, dw, dh, 12, white, 42);
+        fb_draw_hd_text(fb, &FONT_XS, dx + 12, dy + 8, 260, "TODAY & 5-DAY FORECAST", soft);
+        fb_fill_rect_alpha(fb, dx + 10, dy + 25, dw - 20, 1, white, 38);
+
+        int wk_min = 999, wk_max = -999;
+        for (int i = 0; i < g_wx_day_cnt; i++) {
+            if (g_wx_days[i].lo < wk_min) wk_min = g_wx_days[i].lo;
+            if (g_wx_days[i].hi > wk_max) wk_max = g_wx_days[i].hi;
+        }
+        if (wk_max <= wk_min) { wk_min = 40; wk_max = 75; }
+        float span = (float)(wk_max - wk_min);
+
+        for (int i = 0; i < g_wx_day_cnt && i < 6; i++) {
+            const WxDay *dd = &g_wx_days[i];
+            int ry = dy + 32 + i * 26;
+            if (i > 0) fb_fill_rect_alpha(fb, dx + 14, ry - 4, dw - 28, 1, white, 22);
+            fb_draw_hd_text(fb, &FONT_SM, dx + 14, ry, 76, dd->day, i == 0 ? white : soft);
+            wx_draw_icon(fb, (float)(dx + 106), (float)(ry + 8), 19.0f, dd->code, 1);
+            if (dd->pop >= 15) {
+                char ps[8];
+                snprintf(ps, sizeof(ps), "%d%%", dd->pop);
+                fb_draw_hd_text(fb, &FONT_XS, dx + 130, ry + 2, 42, ps, cyan);
+            }
+            fb_draw_deg_temp(fb, &FONT_SM, dx + 190, ry, dd->lo, soft);
+
+            int bar_x = dx + 244, bar_y = ry + 6, bar_w = 290, bar_h = 6;
+            fb_fill_rrect_alpha(fb, bar_x, bar_y, bar_w, bar_h, 3, track, 128);
+            int bx0 = bar_x + (int)(((float)(dd->lo - wk_min) / span) * (float)bar_w);
+            int bx1 = bar_x + (int)(((float)(dd->hi - wk_min) / span) * (float)bar_w);
+            if (bx1 < bx0 + 8) bx1 = bx0 + 8;
+            if (bx1 > bar_x + bar_w) bx1 = bar_x + bar_w;
+            for (int px = bx0; px < bx1; px++) {
+                float tf = (float)wk_min + ((float)(px - bar_x) / (float)bar_w) * span;
+                float u = (tf - 35.0f) / 55.0f;
+                if (u < 0.0f) u = 0.0f;
+                if (u > 1.0f) u = 1.0f;
+                uint8_t br, bg, bb;
+                if (u < 0.5f) {
+                    float k = u * 2.0f;
+                    br = (uint8_t)(72.0f + k * 84.0f);
+                    bg = (uint8_t)(188.0f + k * 34.0f);
+                    bb = (uint8_t)(255.0f - k * 90.0f);
+                } else {
+                    float k = (u - 0.5f) * 2.0f;
+                    br = (uint8_t)(156.0f + k * 99.0f);
+                    bg = (uint8_t)(222.0f - k * 102.0f);
+                    bb = (uint8_t)(165.0f - k * 115.0f);
+                }
+                const uint8_t bc[3] = { br, bg, bb };
+                fb_fill_rect_rgb(fb, px, bar_y, 1, bar_h, bc);
+            }
+            if (i == 0) {
+                float cf = (float)(g_wx_cur_temp - wk_min) / span;
+                if (cf < 0.0f) cf = 0.0f;
+                if (cf > 1.0f) cf = 1.0f;
+                float dot_x = (float)bar_x + cf * (float)bar_w;
+                fb_fill_circle_f(fb, dot_x, (float)(bar_y + 3), 5.0f, track, 220);
+                fb_fill_circle_f(fb, dot_x, (float)(bar_y + 3), 3.4f, white, 255);
+            }
+            fb_draw_deg_temp(fb, &FONT_SM, dx + 550, ry, dd->hi, white);
+        }
+    } else if (sub == SUB_CLOCK) {
+        draw_app_chrome(fb, "WORLD CLOCK", "U/D: City   L1/L/R: Change Location   R1: Auto Wi-Fi   A: Start Watch   B: Stop Watch   Y: Lap   X: Reset   HOME: Exit");
+
+        const uint8_t bg_top[3] = { 8, 12, 22 };
+        const uint8_t bg_bot[3] = { 14, 20, 34 };
+        const uint8_t white[3] = { 246, 248, 252 };
+        const uint8_t soft[3] = { 154, 170, 198 };
+        const uint8_t coral[3] = { 255, 92, 58 };
+        const uint8_t gold[3] = { 255, 204, 82 };
+        const uint8_t mint[3] = { 66, 232, 148 };
+        const uint8_t card_bg[3] = { 18, 26, 44 };
+        const uint8_t card_hi[3] = { 30, 44, 72 };
+        const uint8_t dark_ring[3] = { 38, 50, 74 };
+
+        fb_fill_grad_v(fb, 0, 0, fb->width, fb->height, bg_top, bg_bot);
+
+        struct timeval tv_now;
+        gettimeofday(&tv_now, NULL);
+        time_t utc_sec = tv_now.tv_sec;
+        double sub_sec = (double)tv_now.tv_usec * 1e-6;
+
+        const char *cnames[6] = { g_local_city, "NEW YORK", "LONDON", "PARIS", "TOKYO", "SYDNEY" };
+        const char *ccodes[6] = { "LOCAL", "EST", "UTC", "CET", "JST", "AEDT" };
+        const int coffs[6] = { g_local_tz_offset_sec, -5 * 3600, 0, 1 * 3600, 9 * 3600, 11 * 3600 };
+        if (g_clock_sel < 0 || g_clock_sel >= 6) g_clock_sel = 0;
+
+        time_t loc_t = utc_sec + coffs[0];
+        struct tm loc_tm = *gmtime(&loc_t);
+        time_t sel_t = utc_sec + coffs[g_clock_sel];
+        struct tm sel_tm = *gmtime(&sel_t);
+        int sel_day = (sel_tm.tm_hour >= 6 && sel_tm.tm_hour < 19);
+
+        int hx = 14, hy = 14, hw = 390, hh = 304;
+        uint8_t hero_top[3] = { 16, 24, 46 };
+        uint8_t hero_bot[3] = { 24, 34, 62 };
+        if (sel_day) {
+            hero_top[0] = 24; hero_top[1] = 44; hero_top[2] = 74;
+            hero_bot[0] = 18; hero_bot[1] = 30; hero_bot[2] = 52;
+        }
+        fb_fill_grad_v(fb, hx, hy, hw, hh, hero_top, hero_bot);
+        fb_draw_rrect_alpha(fb, hx, hy, hw, hh, 14, white, 42);
+
+        float wcx = (float)(hx + 104);
+        float wcy = (float)(hy + 152);
+        float wr = 90.0f;
+        const uint8_t bezel_hi[3] = { 126, 142, 170 };
+        const uint8_t dial_day[3] = { 245, 242, 234 };
+        const uint8_t dial_night[3] = { 14, 20, 34 };
+        const uint8_t ink_day[3] = { 26, 32, 44 };
+        const uint8_t ink_night[3] = { 234, 240, 250 };
+        const uint8_t tick_day[3] = { 150, 154, 162 };
+        const uint8_t tick_night[3] = { 76, 92, 122 };
+        const uint8_t *dial_bg = sel_day ? dial_day : dial_night;
+        const uint8_t *dial_ink = sel_day ? ink_day : ink_night;
+        const uint8_t *dial_tick = sel_day ? tick_day : tick_night;
+
+        fb_fill_circle_f(fb, wcx, wcy, wr + 4.0f, bezel_hi, 75);
+        fb_fill_circle_f(fb, wcx, wcy, wr, dial_bg, 255);
+        fb_draw_ring_f(fb, wcx, wcy, wr, 2.2f, bezel_hi, 170);
+
+        for (int m = 0; m < 60; m++) {
+            float ang = ((float)m * 6.0f - 90.0f) * (3.14159265f / 180.0f);
+            float ca = cosf(ang), sa = sinf(ang);
+            int is_hr = (m % 5) == 0;
+            float r0 = is_hr ? (wr - 14.0f) : (wr - 8.0f);
+            float r1 = wr - 4.5f;
+            const uint8_t *tc = (m == 0) ? coral : (is_hr ? dial_ink : dial_tick);
+            fb_draw_thick_line_aa(fb, wcx + ca * r0, wcy + sa * r0,
+                                  wcx + ca * r1, wcy + sa * r1,
+                                  is_hr ? (m == 0 ? 3.2f : 2.2f) : 1.0f, tc, is_hr ? 245 : 165);
+        }
+
+        const char *qnum[4] = { "12", "3", "6", "9" };
+        const int qox[4] = { -7, 60, -3, -66 };
+        const int qoy[4] = { -68, -7, 55, -7 };
+        for (int q = 0; q < 4; q++) {
+            fb_draw_hd_text(fb, &FONT_XS, (int)wcx + qox[q], (int)wcy + qoy[q], 24, qnum[q], dial_ink);
+        }
+
+        double sec_f = (double)sel_tm.tm_sec + sub_sec;
+        double min_f = (double)sel_tm.tm_min + sec_f / 60.0;
+        double hr_f = (double)(sel_tm.tm_hour % 12) + min_f / 60.0;
+
+        float hr_ang = (float)(hr_f * 30.0 - 90.0) * (3.14159265f / 180.0f);
+        float min_ang = (float)(min_f * 6.0 - 90.0) * (3.14159265f / 180.0f);
+        float sec_ang = (float)(sec_f * 6.0 - 90.0) * (3.14159265f / 180.0f);
+
+        const uint8_t shd[3] = { 0, 0, 0 };
+        fb_draw_thick_line_aa(fb, wcx + 2.0f, wcy + 2.0f, wcx + 2.0f + cosf(hr_ang) * 46.0f, wcy + 2.0f + sinf(hr_ang) * 46.0f, 5.2f, shd, 50);
+        fb_draw_thick_line_aa(fb, wcx, wcy, wcx + cosf(hr_ang) * 46.0f, wcy + sinf(hr_ang) * 46.0f, 4.6f, dial_ink, 255);
+        fb_draw_thick_line_aa(fb, wcx + 2.0f, wcy + 2.0f, wcx + 2.0f + cosf(min_ang) * 66.0f, wcy + 2.0f + sinf(min_ang) * 66.0f, 3.6f, shd, 45);
+        fb_draw_thick_line_aa(fb, wcx, wcy, wcx + cosf(min_ang) * 66.0f, wcy + sinf(min_ang) * 66.0f, 3.0f, dial_ink, 255);
+        fb_draw_thick_line_aa(fb, wcx - cosf(sec_ang) * 16.0f, wcy - sinf(sec_ang) * 16.0f,
+                              wcx + cosf(sec_ang) * 74.0f, wcy + sinf(sec_ang) * 74.0f, 1.6f, coral, 255);
+        fb_fill_circle_f(fb, wcx, wcy, 5.2f, coral, 255);
+        fb_fill_circle_f(fb, wcx, wcy, 2.2f, dial_bg, 255);
+
+        int tx = hx + 208;
+        fb_fill_rrect_alpha(fb, tx, hy + 26, 92, 22, 11, sel_day ? gold : card_hi, sel_day ? 48 : 170);
+        fb_draw_rrect_alpha(fb, tx, hy + 26, 92, 22, 11, sel_day ? gold : soft, 120);
+        fb_fill_circle_f(fb, (float)(tx + 14), (float)(hy + 37), 4.2f, sel_day ? gold : soft, 255);
+        fb_draw_hd_text(fb, &FONT_XS, tx + 24, hy + 31, 66, sel_day ? "DAYTIME" : "NIGHT", sel_day ? gold : white);
+
+        fb_draw_hd_text(fb, &FONT_MD, tx, hy + 60, 174, cnames[g_clock_sel], white);
+
+        int diff_sec = coffs[g_clock_sel] - coffs[0];
+        int diff_h = diff_sec / 3600;
+        int diff_m = abs(diff_sec % 3600) / 60;
+        const char *day_rel = "TODAY";
+        if (sel_tm.tm_yday != loc_tm.tm_yday) {
+            day_rel = (sel_t > loc_t) ? "TOMORROW" : "YESTERDAY";
+        }
+        char sub_s[56];
+        if (g_clock_msg[0]) {
+            snprintf(sub_s, sizeof(sub_s), "%s", g_clock_msg);
+        } else if (g_clock_sel == 0) {
+            int loc_h = coffs[0] / 3600;
+            int loc_m = abs(coffs[0] % 3600) / 60;
+            if (loc_m > 0) snprintf(sub_s, sizeof(sub_s), "%s | UTC%+d:%02d", g_local_tz_custom ? "CUSTOM" : "LOCAL", loc_h, loc_m);
+            else snprintf(sub_s, sizeof(sub_s), "%s | UTC%+d", g_local_tz_custom ? "CUSTOM" : "LOCAL", loc_h);
+        } else if (diff_m > 0) {
+            snprintf(sub_s, sizeof(sub_s), "%s | %+d:%02d (%s)", day_rel, diff_h, diff_m, ccodes[g_clock_sel]);
+        } else {
+            snprintf(sub_s, sizeof(sub_s), "%s | %+d HRS (%s)", day_rel, diff_h, ccodes[g_clock_sel]);
+        }
+        fb_draw_hd_text(fb, &FONT_XS, tx, hy + 86, 178, sub_s, g_clock_msg[0] ? coral : soft);
+
+        char hm[16], ss[8];
+        snprintf(hm, sizeof(hm), "%02d:%02d", sel_tm.tm_hour, sel_tm.tm_min);
+        snprintf(ss, sizeof(ss), "%02d", sel_tm.tm_sec);
+        int hmw = fb_draw_big_text(fb, tx, hy + 118, 24.0f, 46.0f, 3.8f, hm, white);
+        fb_draw_hd_text(fb, &FONT_MD, tx + hmw + 4, hy + 142, 34, ss, coral);
+
+        static const char *WDS[7] = { "Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat" };
+        static const char *MOS[12] = { "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec" };
+        char dstr[32];
+        snprintf(dstr, sizeof(dstr), "%s, %s %d, %d",
+                 WDS[sel_tm.tm_wday % 7], MOS[sel_tm.tm_mon % 12], sel_tm.tm_mday, sel_tm.tm_year + 1900);
+        fb_draw_hd_text(fb, &FONT_SM, tx, hy + 182, 178, dstr, soft);
+
+        int sbx = tx, sby = hy + 234, sbw = 166, sbh = 12;
+        fb_draw_hd_text(fb, &FONT_XS, sbx, sby - 16, 166, "24H SOLAR CYCLE", soft);
+        for (int px = 0; px < sbw; px++) {
+            float hr = ((float)px / (float)sbw) * 24.0f;
+            float day_k = sinf((hr - 6.0f) * (3.14159265f / 12.0f));
+            if (day_k < 0.0f) day_k = 0.0f;
+            uint8_t sc[3] = {
+                (uint8_t)(20.0f + day_k * 230.0f),
+                (uint8_t)(30.0f + day_k * 160.0f),
+                (uint8_t)(64.0f + day_k * 76.0f)
+            };
+            fb_fill_rect_rgb(fb, sbx + px, sby, 1, sbh, sc);
+        }
+        fb_draw_rrect_alpha(fb, sbx, sby, sbw, sbh, 4, white, 75);
+        float sfrac = ((float)sel_tm.tm_hour + (float)sel_tm.tm_min / 60.0f) / 24.0f;
+        float sdot = (float)sbx + sfrac * (float)sbw;
+        fb_fill_circle_f(fb, sdot, (float)(sby + sbh / 2), 6.5f, bg_top, 230);
+        fb_fill_circle_f(fb, sdot, (float)(sby + sbh / 2), 4.4f, sel_day ? gold : white, 255);
+        fb_draw_hd_text(fb, &FONT_XS, sbx, sby + 16, 30, "00", soft);
+        fb_draw_hd_text(fb, &FONT_XS, sbx + sbw / 2 - 7, sby + 16, 30, "12", soft);
+        fb_draw_hd_text(fb, &FONT_XS, sbx + sbw - 16, sby + 16, 30, "24", soft);
+
+        int rx = 414, rw = 212;
+        for (int i = 0; i < 6; i++) {
+            int ry = 14 + i * 51;
+            int sel = (i == g_clock_sel);
+            time_t ct = utc_sec + coffs[i];
+            struct tm ctm = *gmtime(&ct);
+            int cday = (ctm.tm_hour >= 6 && ctm.tm_hour < 19);
+
+            fb_fill_rrect_alpha(fb, rx, ry, rw, 46, 9, sel ? card_hi : card_bg, sel ? 245 : 210);
+            fb_draw_rrect_alpha(fb, rx, ry, rw, 46, 9, sel ? coral : white, sel ? 185 : 28);
+            if (sel) fb_fill_rect_rgb(fb, rx, ry + 8, 3, 30, coral);
+
+            fb_fill_circle_f(fb, (float)(rx + 15), (float)(ry + 23), 4.0f, cday ? gold : soft, 240);
+            fb_draw_hd_text(fb, &FONT_SM, rx + 26, ry + 7, 114, cnames[i], sel ? white : soft);
+            int ds_i = coffs[i] - coffs[0];
+            int dh_i = ds_i / 3600;
+            int dm_i = abs(ds_i % 3600) / 60;
+            char off_s[20];
+            if (i == 0) snprintf(off_s, sizeof(off_s), g_local_tz_custom ? "CUSTOM" : "LOCAL");
+            else if (dm_i > 0) snprintf(off_s, sizeof(off_s), "%+d:%02d %s", dh_i, dm_i, ccodes[i]);
+            else snprintf(off_s, sizeof(off_s), "%+dH %s", dh_i, ccodes[i]);
+            fb_draw_hd_text(fb, &FONT_XS, rx + 26, ry + 27, 108, off_s, soft);
+
+            char tshort[16];
+            snprintf(tshort, sizeof(tshort), "%02d:%02d", ctm.tm_hour, ctm.tm_min);
+            int tw = hd_text_width(&FONT_MD, tshort);
+            fb_draw_hd_text(fb, &FONT_MD, rx + rw - tw - 10, hd_center_y(&FONT_MD, ry, 46), tw + 4, tshort, white);
+        }
+
+        int cx = 14, cy = 330, cw = 612, ch = 136;
+        fb_fill_rrect_alpha(fb, cx, cy, cw, ch, 14, card_bg, 225);
+        fb_draw_rrect_alpha(fb, cx, cy, cw, ch, 14, g_sw_running ? mint : white, g_sw_running ? 160 : 38);
+
         double sw = clock_sw_elapsed();
-        int mins = (int)(sw / 60.0);
-        double secs = sw - mins * 60.0;
-        fb_fill_rect_rgb(fb, 16, 250, 608, 184, th->panel);
-        fb_draw_rrect(fb, 16, 250, 608, 184, 0, g_sw_running ? th->accent : th->border);
-        fb_draw_hd_text(fb, &FONT_XS, 30, 264, 240, g_sw_running ? "STOPWATCH | RUNNING" : "STOPWATCH | PAUSED", th->accent);
-        char sws[48];
-        snprintf(sws, sizeof(sws), "%02d:%05.2f", mins, secs);
-        fb_draw_hd_text(fb, &FONT_LG, 30, 294, 300, sws, th->text);
-        for (int i = 0; i < g_sw_lap_cnt; i++) {
-            int lm = (int)(g_sw_laps[i] / 60.0);
-            double ls = g_sw_laps[i] - lm * 60.0;
-            char lb[48];
-            snprintf(lb, sizeof(lb), "LAP %d   %02d:%05.2f", i + 1, lm, ls);
-            fb_draw_hd_text(fb, &FONT_SM, 340, 272 + i * 32, 260, lb, th->dim);
+        int sw_min = (int)(sw / 60.0);
+        int sw_sec = (int)fmod(sw, 60.0);
+        int sw_cs = (int)(fmod(sw, 1.0) * 100.0);
+        double sw_mod60 = fmod(sw, 60.0);
+
+        float dcx = (float)(cx + 66), dcy = (float)(cy + 68), dr = 45.0f;
+        fb_fill_circle_f(fb, dcx, dcy, dr, bg_top, 245);
+        fb_draw_ring_f(fb, dcx, dcy, dr, 2.5f, dark_ring, 210);
+        for (int t = 0; t < 12; t++) {
+            float a = ((float)t * 30.0f - 90.0f) * (3.14159265f / 180.0f);
+            fb_draw_thick_line_aa(fb, dcx + cosf(a) * (dr - 8.0f), dcy + sinf(a) * (dr - 8.0f),
+                                  dcx + cosf(a) * (dr - 3.0f), dcy + sinf(a) * (dr - 3.0f),
+                                  (t % 3 == 0) ? 2.0f : 1.1f, soft, 180);
+        }
+        if (sw_mod60 > 0.05) {
+            fb_draw_arc_f(fb, dcx, dcy, dr, 3.0f, 0.0f, (float)(sw_mod60 * 6.0), g_sw_running ? mint : coral, 245);
+        }
+        float swa = (float)(sw_mod60 * 6.0 - 90.0) * (3.14159265f / 180.0f);
+        fb_draw_thick_line_aa(fb, dcx, dcy, dcx + cosf(swa) * (dr - 9.0f), dcy + sinf(swa) * (dr - 9.0f),
+                              2.0f, g_sw_running ? mint : coral, 255);
+        fb_fill_circle_f(fb, dcx, dcy, 3.6f, white, 255);
+
+        int stx = cx + 130;
+        const char *st_lbl = g_sw_running ? "CHRONOGRAPH | RUNNING" : (sw > 0.0 ? "CHRONOGRAPH | PAUSED" : "CHRONOGRAPH | READY");
+        fb_draw_hd_text(fb, &FONT_XS, stx, cy + 20, 240, st_lbl, g_sw_running ? mint : gold);
+
+        char sw_main[16], sw_frac[8];
+        snprintf(sw_main, sizeof(sw_main), "%02d:%02d", sw_min, sw_sec);
+        snprintf(sw_frac, sizeof(sw_frac), ".%02d", sw_cs);
+        int swmw = fb_draw_big_text(fb, stx, cy + 50, 24.0f, 46.0f, 3.8f, sw_main, white);
+        fb_draw_big_text(fb, stx + swmw + 2, cy + 64, 15.0f, 32.0f, 2.8f, sw_frac, g_sw_running ? mint : coral);
+
+        int lx = cx + 404, lw = 194;
+        fb_fill_rect_alpha(fb, lx - 12, cy + 16, 1, ch - 32, white, 30);
+        if (g_sw_lap_cnt == 0) {
+            fb_draw_hd_text(fb, &FONT_XS, lx, cy + 18, lw, "LAPS", soft);
+            fb_draw_hd_text(fb, &FONT_SM, lx, cy + 58, lw, "No laps recorded", soft);
+        } else {
+            for (int i = 0; i < g_sw_lap_cnt && i < 4; i++) {
+                int ly = cy + 14 + i * 28;
+                fb_fill_rrect_alpha(fb, lx, ly, lw, 24, 6, bg_top, 180);
+                int lm = (int)(g_sw_laps[i] / 60.0);
+                double ls = g_sw_laps[i] - lm * 60.0;
+                char ltag[16], lval[24];
+                snprintf(ltag, sizeof(ltag), "LAP %02d", i + 1);
+                snprintf(lval, sizeof(lval), "%02d:%05.2f", lm, ls);
+                fb_draw_hd_text(fb, &FONT_XS, lx + 8, ly + 5, 60, ltag, gold);
+                int vw = hd_text_width(&FONT_XS, lval);
+                fb_draw_hd_text(fb, &FONT_XS, lx + lw - vw - 8, ly + 5, vw + 4, lval, white);
+            }
         }
     } else if (sub == SUB_METRONOME) {
-        draw_app_chrome(fb, "METRONOME", "A: Start/Stop   L/R: BPM   U/D: Time Sig   Y: Tap   B: Back");
+        draw_app_chrome(fb, "METRONOME", "A: Start   B: Stop   L/R: BPM   U/D: Time Sig   Y: Tap Tempo   HOME: Exit");
         int beats = MET_SIGS[g_met_sig_idx];
         char bpm_s[48];
         snprintf(bpm_s, sizeof(bpm_s), "%d BPM   |   %d/4", g_met_bpm, beats);
         int bw = hd_text_width(&FONT_LG, bpm_s);
-        fb_draw_hd_text(fb, &FONT_LG, (fb->width - bw) / 2, 58, 400, bpm_s, th->accent);
+        fb_draw_hd_text(fb, &FONT_LG, (fb->width - bw) / 2, 34, 400, bpm_s, th->accent);
 
-        int bx0 = (fb->width - beats * 44) / 2;
-        for (int i = 0; i < beats; i++) {
-            int active = (g_met_running && i == g_met_beat);
-            fb_fill_rect_rgb(fb, bx0 + i * 44, 112, 34, 18, active ? (i == 0 ? th->warn : th->accent) : th->card);
-            fb_draw_rrect(fb, bx0 + i * 44, 112, 34, 18, 0, active ? th->accent : th->border);
-        }
-
-        int px = fb->width / 2, py = 380;
-        double ang = 0.0;
+        int cur_beat = -1;
+        int64_t total_beats = 0;
+        double frac = 0.0;
         if (g_met_running) {
-            struct timeval now;
-            gettimeofday(&now, NULL);
-            double dt = (double)(now.tv_sec - g_met_last.tv_sec) + (double)(now.tv_usec - g_met_last.tv_usec) * 1e-6;
-            double period = 60.0 / (double)g_met_bpm;
-            double frac = dt / period;
-            if (frac > 1.0) frac = 1.0;
-            ang = ((g_met_beat % 2 == 0) ? -0.65 : 0.65) * cos(frac * 3.14159);
+            if (!metronome_sync_sample(&cur_beat, &total_beats, &frac)) {
+                double period = 60.0 / (double)g_met_bpm;
+                double elapsed = mono_now() - g_met_start_mono;
+                if (elapsed < 0.0) elapsed = 0.0;
+                total_beats = (int64_t)floor(elapsed / period);
+                cur_beat = (int)(total_beats % (int64_t)beats);
+                frac = (elapsed - (double)total_beats * period) / period;
+            }
+            if (cur_beat >= 0) g_met_beat = cur_beat;
         }
-        int tx = px + (int)(sin(ang) * 190.0);
-        int ty = py - (int)(cos(ang) * 190.0);
+        int pulse = (g_met_running && cur_beat >= 0 && frac < 0.22);
+
+        int bx0 = (fb->width - beats * 46) / 2;
+        for (int i = 0; i < beats; i++) {
+            int active = (g_met_running && i == cur_beat);
+            const uint8_t *col = (i == 0) ? th->warn : th->accent;
+            if (active && pulse) {
+                fb_draw_rrect(fb, bx0 + i * 46 - 3, 89, 42, 26, 0, col);
+                fb_draw_rrect(fb, bx0 + i * 46 - 2, 90, 40, 24, 0, col);
+            }
+            fb_fill_rect_rgb(fb, bx0 + i * 46, 92, 36, 20, active ? col : th->card);
+            fb_draw_rrect(fb, bx0 + i * 46, 92, 36, 20, 0, active ? col : th->border);
+        }
+
+        int px = fb->width / 2, py = 408;
+        double ang = 0.0;
+        if (g_met_running && cur_beat >= 0) {
+            ang = ((total_beats % 2 == 0) ? -0.65 : 0.65) * cos(frac * 3.14159265);
+        }
+        int tx = px + (int)(sin(ang) * 220.0);
+        int ty = py - (int)(cos(ang) * 220.0);
         fb_draw_line_rgb(fb, px, py, tx, ty, th->accent);
         fb_draw_line_rgb(fb, px + 1, py, tx + 1, ty, th->accent);
-        fb_fill_circle(fb, tx, ty, 12, th->accent);
+        if (pulse) {
+            const uint8_t *pcol = (cur_beat == 0) ? th->warn : th->accent;
+            fb_fill_circle_f(fb, (float)tx, (float)ty, 19.0f, pcol, 110);
+            fb_fill_circle(fb, tx, ty, 14, pcol);
+        } else {
+            fb_fill_circle(fb, tx, ty, 13, th->accent);
+        }
         fb_fill_circle(fb, px, py, 8, th->dim);
-        fb_draw_hd_text(fb, &FONT_XS, 210, 412, 240, g_met_running ? "RUNNING | ALSA CLICK" : "PRESS A TO START", th->dim);
+        const char *mstat = g_met_running ? "RUNNING" : "READY";
+        int msw = hd_text_width(&FONT_XS, mstat);
+        fb_draw_hd_text(fb, &FONT_XS, (fb->width - msw) / 2, 438, msw + 8, mstat, g_met_running ? th->accent : th->dim);
     } else if (sub == SUB_PHOTOS) {
         if (g_photo_count > 0) {
+            char pt[64];
+            snprintf(pt, sizeof(pt), "PHOTOS %d/%d", g_photo_idx + 1, g_photo_count);
+            app_set_hint(pt, g_photo_fill
+                         ? "L/R: Photo   A: Slideshow   B: Stop   Y: Fit Mode   HOME: Exit"
+                         : "L/R: Photo   A: Slideshow   B: Stop   Y: Fill Mode   HOME: Exit");
             photos_ensure_loaded(g_photo_idx);
             fb_fill_rect_rgb(fb, 0, 0, fb->width, fb->height, th->bg);
             if (g_photo_rgba && g_photo_w > 0 && g_photo_h > 0) {
-                int dw = fb->width, dh = fb->height, dx = 0, dy = 0;
-                if (!g_photo_fill) {
-                    float sx = (float)fb->width / (float)g_photo_w;
-                    float sy = (float)fb->height / (float)g_photo_h;
-                    float sc = sx < sy ? sx : sy;
-                    dw = (int)(g_photo_w * sc);
-                    dh = (int)(g_photo_h * sc);
-                    dx = (fb->width - dw) / 2;
-                    dy = (fb->height - dh) / 2;
-                }
+                float sx = (float)fb->width / (float)g_photo_w;
+                float sy = (float)fb->height / (float)g_photo_h;
+                float sc = g_photo_fill ? (sx > sy ? sx : sy) : (sx < sy ? sx : sy);
+                int dw = (int)((float)g_photo_w * sc);
+                int dh = (int)((float)g_photo_h * sc);
+                int dx = (fb->width - dw) / 2;
+                int dy = (fb->height - dh) / 2;
                 fb_blit_rgba_scaled(fb, dx, dy, dw, dh, g_photo_rgba, g_photo_w, g_photo_h, 255);
             }
-            if (!g_photo_slide) {
-                fb_fill_rect_alpha(fb, 0, fb->height - 32, fb->width, 32, th->bg, 195);
-                char info[128];
-                snprintf(info, sizeof(info), "%d/%d  %s   |   L/R: Prev/Next   A: Slideshow   Y: Fit",
-                         g_photo_idx + 1, g_photo_count, g_photo_names[g_photo_idx]);
-                fb_draw_hd_text(fb, &FONT_XS, 12, fb->height - 22, fb->width - 24, info, th->accent);
-            }
         } else {
-            const uint8_t *builtin[5] = { EMERALD_SHOT_1_RGBA, TETRIS_SHOT_1_RGBA, CONTRA_SHOT_1_RGBA, KAGE_SHOT_1_RGBA, CIRCUS_SHOT_1_RGBA };
-            int bi = g_photo_idx % 5;
-            fb_blit_rgba_scaled(fb, 0, 0, fb->width, fb->height, builtin[bi], CONTRA_SHOT_W, CONTRA_SHOT_H, 255);
-            if (!g_photo_slide) {
-                fb_fill_rect_alpha(fb, 0, fb->height - 32, fb->width, 32, th->bg, 200);
-                fb_draw_hd_text(fb, &FONT_XS, 12, fb->height - 22, fb->width - 24,
-                                "DIGITAL FRAME (Put JPG/PNG in /mnt/sd/Photos)   L/R: Next   A: Slideshow   B: Exit", th->accent);
-            }
+            draw_app_chrome(fb, "PHOTOS", "Y: Rescan Storage   HOME: Exit");
+            int cx = 64, cy = 106, cw = fb->width - 128, ch = 268;
+            fb_fill_rrect(fb, cx, cy, cw, ch, 12, th->card);
+            fb_draw_rrect(fb, cx, cy, cw, ch, 12, th->border);
+            fb_blit_alpha(fb, fb->width / 2 - APP_ICON_SZ / 2, cy + 24, APP_ICON_SZ, APP_ICON_SZ, ICON_METRO_PHOTOS, th->accent);
+            const char *ttl = "No Photos Found";
+            int tw = hd_text_width(&FONT_MD, ttl);
+            fb_draw_hd_text(fb, &FONT_MD, (fb->width - tw) / 2, cy + 74, cw - 32, ttl, th->text);
+            fb_draw_hd_wrapped(fb, &FONT_SM, cx + 28, cy + 110, cw - 56, cy + ch - 14,
+                               "Copy JPG or PNG photos to /mnt/sd/Photos or /mnt/internal/photos, then press Y to rescan.\n\nPush over USB:\n./scripts/push_sd.sh pic.jpg Photos/pic.jpg",
+                               th->dim, 0);
         }
     } else if (sub == SUB_ARTWALL) {
         draw_art_wall(fb);
+    } else if (sub == SUB_TERMINAL) {
+        term_init();
+        app_set_hint("TERMINAL", g_term_menu
+                     ? "U/D: Select Command   A: Run   B/Y: Close Menu   HOME: Exit"
+                     : "A: Type Command   START: Run   Y: Quick Commands   B: Stop (^C)   X: Clear   L1/R1: History   U/D: Scroll   HOME: Exit");
+        const uint8_t t_bg[3] = { 9, 13, 18 };
+        const uint8_t t_bar[3] = { 16, 22, 30 };
+        const uint8_t t_bd[3] = { 36, 48, 62 };
+        const uint8_t t_green[3] = { 52, 211, 122 };
+        const uint8_t t_cyan[3] = { 56, 189, 248 };
+        const uint8_t t_amber[3] = { 245, 158, 11 };
+        const uint8_t t_coral[3] = { 248, 113, 113 };
+        const uint8_t t_fg[3] = { 226, 232, 240 };
+        const uint8_t t_dim[3] = { 114, 132, 152 };
+
+        fb_fill_rect_rgb(fb, 0, 0, fb->width, fb->height, t_bg);
+
+        fb_fill_rect_rgb(fb, 0, 0, fb->width, 32, t_bar);
+        fb_fill_rect_rgb(fb, 0, 32, fb->width, 1, t_bd);
+        const uint8_t *dot_c = (g_term_pid > 0) ? t_amber : (g_term_last_rc != 0 ? t_coral : t_green);
+        fb_fill_circle_f(fb, 16.0f, 16.0f, 4.5f, dot_c, 255);
+        char cwd_hdr[300];
+        snprintf(cwd_hdr, sizeof(cwd_hdr), "root@rp2:%s", g_term_cwd);
+        fb_draw_hd_text(fb, &FONT_XS, 28, hd_center_y(&FONT_XS, 0, 32), 450, cwd_hdr, t_cyan);
+
+        char st_tag[48];
+        if (g_term_pid > 0) snprintf(st_tag, sizeof(st_tag), "PID %d", (int)g_term_pid);
+        else if (g_term_scroll > 0) snprintf(st_tag, sizeof(st_tag), "SCROLL +%d", g_term_scroll);
+        else if (g_term_last_rc != 0) snprintf(st_tag, sizeof(st_tag), "EXIT %d", g_term_last_rc);
+        else snprintf(st_tag, sizeof(st_tag), "/bin/sh");
+        int stw = hd_text_width(&FONT_XS, st_tag);
+        fb_draw_hd_text(fb, &FONT_XS, fb->width - stw - 14, hd_center_y(&FONT_XS, 0, 32), stw + 6, st_tag,
+                        (g_term_pid > 0) ? t_amber : (g_term_last_rc != 0 ? t_coral : t_dim));
+
+        int out_y = 38;
+        int out_h = 396;
+        int vis_rows = out_h / FONT_SM.line_h;
+        int total_rows = term_count_rows();
+        int max_scroll = (total_rows > vis_rows) ? (total_rows - vis_rows) : 0;
+        if (g_term_scroll > max_scroll) g_term_scroll = max_scroll;
+        if (g_term_scroll < 0) g_term_scroll = 0;
+        int start_row = (total_rows > vis_rows) ? (total_rows - vis_rows - g_term_scroll) : 0;
+
+        int row = 0;
+        const char *p = g_term_buf;
+        while (*p && row < start_row + vis_rows) {
+            const char *nl = strchr(p, '\n');
+            size_t llen = nl ? (size_t)(nl - p) : strlen(p);
+            const uint8_t *lcol = t_fg;
+            if (llen >= 2 && p[0] == '#' && p[1] == ' ') lcol = t_green;
+            else if (strncmp(p, "PocketOS ", 9) == 0) lcol = t_cyan;
+            else if (strncmp(p, "[exit ", 6) == 0 || strncmp(p, "[error:", 7) == 0 ||
+                     strncmp(p, "^C", 2) == 0 || strncmp(p, "sh:", 3) == 0) lcol = t_coral;
+            else if (strncmp(p, "Press A ", 8) == 0) lcol = t_dim;
+
+            if (llen == 0) {
+                row++;
+            } else {
+                size_t off = 0;
+                while (off < llen) {
+                    size_t chunk = llen - off;
+                    if (chunk > TERM_COLS) chunk = TERM_COLS;
+                    if (row >= start_row && row < start_row + vis_rows) {
+                        char slice[TERM_COLS + 1];
+                        memcpy(slice, p + off, chunk);
+                        slice[chunk] = '\0';
+                        fb_draw_hd_text(fb, &FONT_SM, 12, out_y + (row - start_row) * FONT_SM.line_h,
+                                        fb->width - 26, slice, lcol);
+                    }
+                    row++;
+                    off += chunk;
+                    if (row >= start_row + vis_rows) break;
+                }
+            }
+            if (!nl) break;
+            p = nl + 1;
+        }
+
+        if (total_rows > vis_rows) {
+            int track_y = out_y + 2;
+            int track_h = out_h - 4;
+            int thumb_h = (track_h * vis_rows) / total_rows;
+            if (thumb_h < 20) thumb_h = 20;
+            int thumb_y = track_y + ((track_h - thumb_h) * start_row) / max_scroll;
+            fb_fill_rect_rgb(fb, fb->width - 6, track_y, 3, track_h, t_bar);
+            fb_fill_rect_rgb(fb, fb->width - 6, thumb_y, 3, thumb_h, t_green);
+        }
+
+        int py = 438;
+        fb_fill_rect_rgb(fb, 0, py, fb->width, 42, t_bar);
+        fb_fill_rect_rgb(fb, 0, py, fb->width, 1, (g_term_pid > 0) ? t_amber : t_green);
+        if (g_term_pid > 0) {
+            char rmsg[64];
+            snprintf(rmsg, sizeof(rmsg), "Running command (PID %d)...", (int)g_term_pid);
+            fb_draw_hd_text(fb, &FONT_SM, 14, hd_center_y(&FONT_SM, py, 42), fb->width - 28, rmsg, t_amber);
+        } else {
+            fb_draw_hd_text(fb, &FONT_MD, 14, hd_center_y(&FONT_MD, py, 42), 20, "#", t_green);
+            char pline[144];
+            snprintf(pline, sizeof(pline), "%s_", g_term_cmd);
+            fb_draw_hd_text(fb, &FONT_SM, 32, hd_center_y(&FONT_SM, py, 42), fb->width - 44, pline,
+                            g_term_cmd[0] ? t_fg : t_dim);
+        }
+
+        if (g_term_menu) {
+            fb_fill_rect_alpha(fb, 0, 0, fb->width, fb->height, t_bg, 168);
+            int mx = 44, my = 32, mw = fb->width - 88, mh = 416;
+            fb_fill_rrect(fb, mx, my, mw, mh, 12, t_bar);
+            fb_draw_rrect(fb, mx, my, mw, mh, 12, t_green);
+            fb_draw_hd_text(fb, &FONT_MD, mx + 18, my + 12, 260, "QUICK COMMANDS", t_green);
+            char cnt_s[24];
+            snprintf(cnt_s, sizeof(cnt_s), "%02d / %02d", g_term_menu_sel + 1, TERM_PRESET_CNT);
+            int cw = hd_text_width(&FONT_XS, cnt_s);
+            fb_draw_hd_text(fb, &FONT_XS, mx + mw - cw - 18, my + 17, cw + 6, cnt_s, t_dim);
+            fb_fill_rect_rgb(fb, mx + 14, my + 42, mw - 28, 1, t_bd);
+
+            int vis = 8;
+            int start = (g_term_menu_sel >= vis) ? (g_term_menu_sel - vis + 1) : 0;
+            for (int i = 0; i < vis && (start + i) < TERM_PRESET_CNT; i++) {
+                int idx = start + i;
+                int ry = my + 52 + i * 44;
+                int sel = (idx == g_term_menu_sel);
+                const uint8_t sel_bg[3] = { 22, 46, 36 };
+                fb_fill_rrect(fb, mx + 14, ry, mw - 28, 38, 7, sel ? sel_bg : t_bg);
+                fb_draw_rrect(fb, mx + 14, ry, mw - 28, 38, 7, sel ? t_green : t_bd);
+                fb_draw_hd_text(fb, &FONT_SM, mx + 24, ry + 3, mw - 50, TERM_PRESETS[idx].label, sel ? t_green : t_fg);
+                fb_draw_hd_text(fb, &FONT_XS, mx + 24, ry + 21, mw - 50, TERM_PRESETS[idx].cmd, t_dim);
+            }
+        }
     }
 }
 

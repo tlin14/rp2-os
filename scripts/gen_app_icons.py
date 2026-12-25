@@ -33,12 +33,23 @@ def draw_chatgpt():
     return finish(img)
 
 
-def draw_media():
+def draw_video():
     img = new_canvas()
     d = ImageDraw.Draw(img)
     lw = 8
-    d.rounded_rectangle([10, 20, W - 10, W - 20], radius=14, outline=255, width=lw)
-    d.polygon([(46, 38), (46, W - 38), (78, W // 2)], fill=255)
+    d.rounded_rectangle([10, 18, W - 10, W - 18], radius=14, outline=255, width=lw)
+    d.polygon([(46, 36), (46, W - 36), (78, W // 2)], fill=255)
+    return finish(img)
+
+
+def draw_music():
+    img = new_canvas()
+    d = ImageDraw.Draw(img)
+    d.polygon([(38, 22), (W - 18, 12), (W - 18, 28), (38, 38)], fill=255)
+    d.rectangle([38, 24, 48, 84], fill=255)
+    d.rectangle([W - 28, 14, W - 18, 74], fill=255)
+    d.ellipse([18, 72, 48, 96], fill=255)
+    d.ellipse([W - 48, 62, W - 18, 86], fill=255)
     return finish(img)
 
 
@@ -118,6 +129,16 @@ def draw_artwall():
     return finish(img)
 
 
+def draw_terminal():
+    img = new_canvas()
+    d = ImageDraw.Draw(img)
+    lw = 8
+    d.rounded_rectangle([10, 14, W - 10, W - 14], radius=12, outline=255, width=lw)
+    d.line([(28, 38), (50, 56), (28, 74)], fill=255, width=9, joint="curve")
+    d.line([(58, 74), (84, 74)], fill=255, width=9)
+    return finish(img)
+
+
 def emit_mask(f, name, img):
     data = list(img.getdata())
     f.write(f"static const uint8_t {name}[{len(data)}] = {{\n")
@@ -130,7 +151,8 @@ def emit_mask(f, name, img):
 def main():
     icons = [
         ("ICON_METRO_CHATGPT", draw_chatgpt()),
-        ("ICON_METRO_MEDIA", draw_media()),
+        ("ICON_METRO_VIDEO", draw_video()),
+        ("ICON_METRO_MUSIC", draw_music()),
         ("ICON_METRO_EMAIL", draw_email()),
         ("ICON_METRO_BIBLE", draw_bible()),
         ("ICON_METRO_WEATHER", draw_weather()),
@@ -138,6 +160,7 @@ def main():
         ("ICON_METRO_METRONOME", draw_metronome()),
         ("ICON_METRO_PHOTOS", draw_photos()),
         ("ICON_METRO_ARTWALL", draw_artwall()),
+        ("ICON_METRO_TERMINAL", draw_terminal()),
     ]
     with open("ui/app_icons.h", "w") as f:
         f.write("#ifndef APP_ICONS_H\n#define APP_ICONS_H\n#include <stdint.h>\n\n")

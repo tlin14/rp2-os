@@ -34,6 +34,7 @@ static const int RP2_GPIOS[RP2_GPIO_N] = {
 
 typedef struct {
     int fb_fd;
+    struct fb_var_screeninfo vinfo;
     uint8_t *hw_mem;
     size_t hw_sz;
     int hw_line_len;
@@ -42,6 +43,8 @@ typedef struct {
     uint8_t base[RP2_TOTAL_N];
     uint8_t prev[RP2_GPIO_N];
     uint64_t hold_ms[RP2_GPIO_N];
+    uint64_t last_pan_ms;
+    int dirty_pan;
     int ptr_x;
     int ptr_y;
     int ptr_init;
@@ -84,18 +87,32 @@ static void rp2_blit_box(nsfb_t *nsfb, const nsfb_bbox_t *box) {
                nsfb->ptr + (size_t)y * (size_t)nsfb->linelen,
                (size_t)copy_bytes);
     }
+    uint64_t now = rp2_now_ms();
+    if (now - st->last_pan_ms >= 16) {
+        st->last_pan_ms = now;
+        st->dirty_pan = 0;
+        st->vinfo.yoffset = 0;
+        st->vinfo.activate = FB_ACTIVATE_NOW | FB_ACTIVATE_FORCE;
+        ioctl(st->fb_fd, FBIOPAN_DISPLAY, &st->vinfo);
+    } else {
+        st->dirty_pan = 1;
+    }
 }
 
 static void rp2_input_open(Rp2State *st) {
-    st->rp2_fd = open("/dev/retroid_input", O_RDONLY | O_NONBLOCK);
+    st->rp2_fd = -1;
+    for (int i = 0; i < 50; i++) {
+        st->rp2_fd = open("/dev/retroid_input", O_RDONLY | O_NONBLOCK | O_CLOEXEC);
+        if (st->rp2_fd >= 0) break;
+        if (errno != EBUSY && errno != EINTR) return;
+        usleep(10000);
+    }
     if (st->rp2_fd < 0) return;
     for (int i = 0; i < RP2_GPIO_N; i++) {
-        int g = RP2_GPIOS[i];
-        ioctl(st->rp2_fd, RETROID_IOCTL_ADD_GPIO, &g);
+        ioctl(st->rp2_fd, RETROID_IOCTL_ADD_GPIO, RP2_GPIOS[i]);
     }
-    int a1 = 1, a2 = 2;
-    ioctl(st->rp2_fd, RETROID_IOCTL_ADD_ADC, &a1);
-    ioctl(st->rp2_fd, RETROID_IOCTL_ADD_ADC, &a2);
+    ioctl(st->rp2_fd, RETROID_IOCTL_ADD_ADC, 1);
+    ioctl(st->rp2_fd, RETROID_IOCTL_ADD_ADC, 12);
 
     FILE *bf = fopen("/tmp/rp2_base", "rb");
     if (bf && fread(st->base, 1, RP2_TOTAL_N, bf) == RP2_TOTAL_N) {
@@ -192,8 +209,10 @@ static void rp2_poll_hardware(nsfb_t *nsfb, Rp2State *st) {
     }
 
     if (n >= RP2_TOTAL_N) {
-        int dx = (int)raw[19] - 128;
-        int dy = (int)raw[20] - 128;
+        int bx = st->base[19] ? (int)st->base[19] : 128;
+        int by = st->base[20] ? (int)st->base[20] : 128;
+        int dx = (int)raw[19] - bx;
+        int dy = (int)raw[20] - by;
         int mx = 0, my = 0;
         if (dx > 22 || dx < -22) mx = dx / 12;
         if (dy > 22 || dy < -22) my = dy / 12;
@@ -238,7 +257,7 @@ static int linux_set_geometry(nsfb_t *nsfb, int width, int height, enum nsfb_for
 static int linux_initialise(nsfb_t *nsfb) {
     Rp2State *st = calloc(1, sizeof(Rp2State));
     if (!st) return -1;
-    st->fb_fd = open("/dev/fb0", O_RDWR);
+    st->fb_fd = open("/dev/fb0", O_RDWR | O_CLOEXEC);
     if (st->fb_fd < 0) {
         free(st);
         return -1;
@@ -251,6 +270,8 @@ static int linux_initialise(nsfb_t *nsfb) {
         free(st);
         return -1;
     }
+    st->vinfo = vinfo;
+    ioctl(st->fb_fd, FBIOBLANK, FB_BLANK_UNBLANK);
     st->hw_line_len = (int)finfo.line_length;
     st->hw_sz = (size_t)finfo.line_length * (size_t)vinfo.yres_virtual;
     if (st->hw_sz < (size_t)finfo.smem_len) st->hw_sz = (size_t)finfo.smem_len;
@@ -261,7 +282,7 @@ static int linux_initialise(nsfb_t *nsfb) {
         return -1;
     }
 
-    st->y_off = (vinfo.yres == 800) ? 160 : 0;
+    st->y_off = (vinfo.yres > 480) ? ((int)(vinfo.yres - 480) / 2) : 0;
     nsfb->width = 640;
     nsfb->height = 480;
     nsfb->format = (vinfo.red.offset == 0) ? NSFB_FMT_XBGR8888 : NSFB_FMT_XRGB8888;
@@ -335,6 +356,13 @@ static int linux_update(nsfb_t *nsfb, nsfb_bbox_t *box) {
 static bool linux_input(nsfb_t *nsfb, nsfb_event_t *event, int timeout) {
     Rp2State *st = nsfb->surface_priv;
     if (!st) return false;
+    if (st->dirty_pan && (rp2_now_ms() - st->last_pan_ms) >= 16) {
+        st->last_pan_ms = rp2_now_ms();
+        st->dirty_pan = 0;
+        st->vinfo.yoffset = 0;
+        st->vinfo.activate = FB_ACTIVATE_NOW | FB_ACTIVATE_FORCE;
+        ioctl(st->fb_fd, FBIOPAN_DISPLAY, &st->vinfo);
+    }
     if (rp2_ev_pop(st, event)) return true;
 
     uint64_t start = rp2_now_ms();

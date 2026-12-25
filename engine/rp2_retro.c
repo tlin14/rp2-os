@@ -344,7 +344,7 @@ static void load_vol_state(void) {
 static int init_fb(void) {
     const char *paths[2] = { "/dev/fb0", "/dev/graphics/fb0" };
     for (int i = 0; i < 2; i++) {
-        g_fb_fd = open(paths[i], O_RDWR);
+        g_fb_fd = open(paths[i], O_RDWR | O_CLOEXEC);
         if (g_fb_fd >= 0) break;
     }
     if (g_fb_fd < 0) return -1;
@@ -398,30 +398,45 @@ static void present_fb(void) {
     ioctl(g_fb_fd, FBIOPAN_DISPLAY, &g_vinfo);
 }
 
-static void init_input(void) {
-    g_rp2_fd = open("/dev/retroid_input", O_RDONLY);
+static int open_rp2_input(int retries) {
     if (g_rp2_fd >= 0) {
-        for (int i = 0; i < RP2_GPIO_N; i++) {
-            ioctl(g_rp2_fd, RETROID_IOCTL_ADD_GPIO, RP2_MAP[i].gpio);
-        }
-        ioctl(g_rp2_fd, RETROID_IOCTL_ADD_ADC, 1);
-        ioctl(g_rp2_fd, RETROID_IOCTL_ADD_ADC, 12);
-        FILE *bf = fopen("/tmp/rp2_base", "rb");
-        if (bf && fread(g_rp2_base, 1, sizeof(g_rp2_base), bf) == sizeof(g_rp2_base)) {
-            g_rp2_ready = 1;
-        } else {
-            uint8_t buf[RP2_TOTAL_N];
-            if (read(g_rp2_fd, buf, sizeof(buf)) == RP2_TOTAL_N) {
-                memcpy(g_rp2_base, buf, sizeof(buf));
-                g_rp2_ready = 1;
-            }
-        }
-        if (bf) fclose(bf);
+        close(g_rp2_fd);
+        g_rp2_fd = -1;
+        g_rp2_ready = 0;
     }
+    int attempts = retries > 0 ? retries : 1;
+    for (int i = 0; i < attempts; i++) {
+        g_rp2_fd = open("/dev/retroid_input", O_RDONLY | O_CLOEXEC);
+        if (g_rp2_fd >= 0) break;
+        if (errno != EBUSY && errno != EINTR) break;
+        if (i + 1 < attempts) usleep(10000);
+    }
+    if (g_rp2_fd < 0) return -1;
+    for (int i = 0; i < RP2_GPIO_N; i++) {
+        ioctl(g_rp2_fd, RETROID_IOCTL_ADD_GPIO, RP2_MAP[i].gpio);
+    }
+    ioctl(g_rp2_fd, RETROID_IOCTL_ADD_ADC, 1);
+    ioctl(g_rp2_fd, RETROID_IOCTL_ADD_ADC, 12);
+    FILE *bf = fopen("/tmp/rp2_base", "rb");
+    if (bf && fread(g_rp2_base, 1, sizeof(g_rp2_base), bf) == sizeof(g_rp2_base)) {
+        g_rp2_ready = 1;
+    } else {
+        uint8_t buf[RP2_TOTAL_N];
+        if (read(g_rp2_fd, buf, sizeof(buf)) == RP2_TOTAL_N) {
+            memcpy(g_rp2_base, buf, sizeof(buf));
+            g_rp2_ready = 1;
+        }
+    }
+    if (bf) fclose(bf);
+    return g_rp2_ready ? 0 : -1;
+}
+
+static void init_input(void) {
+    open_rp2_input(50);
     for (int i = 0; i < 8; i++) {
         char p[48];
         snprintf(p, sizeof(p), "/dev/input/event%d", i);
-        int fd = open(p, O_RDONLY | O_NONBLOCK);
+        int fd = open(p, O_RDONLY | O_NONBLOCK | O_CLOEXEC);
         if (fd >= 0) g_ev_fds[g_ev_cnt++] = fd;
     }
 }
@@ -504,6 +519,8 @@ static bool env_cb(unsigned cmd, void *data) {
         case RETRO_ENVIRONMENT_GET_VARIABLE: {
             RetroVariable *v = (RetroVariable *)data;
             if (!v || !v->key) return false;
+            if (strcmp(v->key, "fceumm_turbo_enable") == 0) { v->value = "Player 1"; return true; }
+            if (strcmp(v->key, "fceumm_turbo_delay") == 0) { v->value = "3"; return true; }
             if (strcmp(v->key, "pcsx_rearmed_drc") == 0) { v->value = "enabled"; return true; }
             if (strcmp(v->key, "pcsx_rearmed_frameskip_type") == 0) { v->value = "disabled"; return true; }
             if (strcmp(v->key, "pcsx_rearmed_frameskip") == 0) { v->value = "0"; return true; }
@@ -517,6 +534,7 @@ static bool env_cb(unsigned cmd, void *data) {
             if (strcmp(v->key, "pcsx_rearmed_neon_interlace_enable") == 0) { v->value = "disabled"; return true; }
             if (strcmp(v->key, "pcsx_rearmed_neon_enhancement_enable") == 0) { v->value = "disabled"; return true; }
             if (strcmp(v->key, "pcsx_rearmed_duping_enable") == 0) { v->value = "enabled"; return true; }
+            v->value = NULL;
             return false;
         }
         case RETRO_ENVIRONMENT_GET_LOG_INTERFACE: {
@@ -687,13 +705,15 @@ static inline int16_t scale_sample(int16_t s) {
 static void write_alsa_frames(const int16_t *buf, size_t frames) {
     if (!g_alsa_pcm || !g_snd_writei || frames == 0) return;
     size_t off = 0;
+    int errs = 0;
     while (off < frames) {
         long w = g_snd_writei(g_alsa_pcm, buf + off * 2, (unsigned long)(frames - off));
         if (w < 0) {
-            if (g_snd_recover(g_alsa_pcm, (int)w, 1) < 0) break;
+            if (++errs > 4 || g_snd_recover(g_alsa_pcm, (int)w, 1) < 0) break;
         } else if (w == 0) {
             break;
         } else {
+            errs = 0;
             off += (size_t)w;
         }
     }
@@ -806,6 +826,9 @@ static void input_poll_cb(void) {
     int up_down = 0;
     int dn_down = 0;
     int home_down = 0;
+    if (g_rp2_fd < 0 && (g_frame_no % 30) == 0 && access("/dev/retroid_input", R_OK) == 0) {
+        open_rp2_input(1);
+    }
     if (g_rp2_fd >= 0 && g_rp2_ready) {
         uint8_t cur[RP2_TOTAL_N];
         if (read(g_rp2_fd, cur, sizeof(cur)) == RP2_TOTAL_N) {
@@ -838,32 +861,32 @@ static void input_poll_cb(void) {
         while (read(g_ev_fds[i], &ev, sizeof(ev)) == (ssize_t)sizeof(ev)) {
             if (ev.type == EV_KEY) {
                 int16_t v = (ev.value != 0) ? 1 : 0;
-                if (ev.code == BTN_EAST) g_ev_joy[RETRO_DEVICE_ID_JOYPAD_A] = v;
-                else if (ev.code == BTN_SOUTH) g_ev_joy[RETRO_DEVICE_ID_JOYPAD_B] = v;
-                else if (ev.code == BTN_NORTH) g_ev_joy[RETRO_DEVICE_ID_JOYPAD_X] = v;
-                else if (ev.code == BTN_WEST) g_ev_joy[RETRO_DEVICE_ID_JOYPAD_Y] = v;
-                else if (ev.code == BTN_TL) g_ev_joy[RETRO_DEVICE_ID_JOYPAD_L] = v;
-                else if (ev.code == BTN_TR) g_ev_joy[RETRO_DEVICE_ID_JOYPAD_R] = v;
-                else if (ev.code == BTN_SELECT) g_ev_joy[RETRO_DEVICE_ID_JOYPAD_SELECT] = v;
-                else if (ev.code == BTN_START) g_ev_joy[RETRO_DEVICE_ID_JOYPAD_START] = v;
-                else if (ev.code == BTN_DPAD_UP) g_ev_joy[RETRO_DEVICE_ID_JOYPAD_UP] = v;
-                else if (ev.code == BTN_DPAD_DOWN) g_ev_joy[RETRO_DEVICE_ID_JOYPAD_DOWN] = v;
-                else if (ev.code == BTN_DPAD_LEFT) g_ev_joy[RETRO_DEVICE_ID_JOYPAD_LEFT] = v;
-                else if (ev.code == BTN_DPAD_RIGHT) g_ev_joy[RETRO_DEVICE_ID_JOYPAD_RIGHT] = v;
+                if (ev.code == BTN_EAST || ev.code == KEY_Z) g_ev_joy[RETRO_DEVICE_ID_JOYPAD_A] = v;
+                else if (ev.code == BTN_SOUTH || ev.code == KEY_X) g_ev_joy[RETRO_DEVICE_ID_JOYPAD_B] = v;
+                else if (ev.code == BTN_NORTH || ev.code == KEY_A) g_ev_joy[RETRO_DEVICE_ID_JOYPAD_X] = v;
+                else if (ev.code == BTN_WEST || ev.code == KEY_S) g_ev_joy[RETRO_DEVICE_ID_JOYPAD_Y] = v;
+                else if (ev.code == BTN_TL || ev.code == KEY_Q) g_ev_joy[RETRO_DEVICE_ID_JOYPAD_L] = v;
+                else if (ev.code == BTN_TR || ev.code == KEY_W) g_ev_joy[RETRO_DEVICE_ID_JOYPAD_R] = v;
+                else if (ev.code == BTN_SELECT || ev.code == KEY_LEFTSHIFT || ev.code == KEY_RIGHTSHIFT) g_ev_joy[RETRO_DEVICE_ID_JOYPAD_SELECT] = v;
+                else if (ev.code == BTN_START || ev.code == KEY_ENTER) g_ev_joy[RETRO_DEVICE_ID_JOYPAD_START] = v;
+                else if (ev.code == BTN_DPAD_UP || ev.code == KEY_UP) g_ev_joy[RETRO_DEVICE_ID_JOYPAD_UP] = v;
+                else if (ev.code == BTN_DPAD_DOWN || ev.code == KEY_DOWN) g_ev_joy[RETRO_DEVICE_ID_JOYPAD_DOWN] = v;
+                else if (ev.code == BTN_DPAD_LEFT || ev.code == KEY_LEFT) g_ev_joy[RETRO_DEVICE_ID_JOYPAD_LEFT] = v;
+                else if (ev.code == BTN_DPAD_RIGHT || ev.code == KEY_RIGHT) g_ev_joy[RETRO_DEVICE_ID_JOYPAD_RIGHT] = v;
                 else if (ev.value == 1) {
-                    if (ev.code == KEY_HOME || ev.code == KEY_ESC || ev.code == BTN_MODE) g_open_menu = 1;
-                    else if (ev.code == BTN_TR2 && g_ff_idx < 3) g_ff_idx++;
-                    else if (ev.code == BTN_TL2 && g_ff_idx > 0) g_ff_idx--;
-                    else if (ev.code == KEY_VOLUMEUP) {
+                    if (ev.code == KEY_HOME || ev.code == KEY_ESC || ev.code == KEY_H || ev.code == BTN_MODE) g_open_menu = 1;
+                    else if ((ev.code == BTN_TR2 || ev.code == KEY_2) && g_ff_idx < 3) g_ff_idx++;
+                    else if ((ev.code == BTN_TL2 || ev.code == KEY_1) && g_ff_idx > 0) g_ff_idx--;
+                    else if (ev.code == KEY_VOLUMEUP || ev.code == KEY_EQUAL) {
                         if (g_vol < 15) g_vol++;
                         save_vol_state();
-                    } else if (ev.code == KEY_VOLUMEDOWN || ev.code == KEY_BACK) {
+                    } else if (ev.code == KEY_VOLUMEDOWN || ev.code == KEY_BACK || ev.code == KEY_MINUS) {
                         if (g_vol > 0) g_vol--;
                         save_vol_state();
                     }
                 } else if (ev.value == 2) {
-                    if (ev.code == KEY_VOLUMEUP) { if (g_vol < 15) g_vol++; save_vol_state(); }
-                    else if (ev.code == KEY_VOLUMEDOWN || ev.code == KEY_BACK) { if (g_vol > 0) g_vol--; save_vol_state(); }
+                    if (ev.code == KEY_VOLUMEUP || ev.code == KEY_EQUAL) { if (g_vol < 15) g_vol++; save_vol_state(); }
+                    else if (ev.code == KEY_VOLUMEDOWN || ev.code == KEY_BACK || ev.code == KEY_MINUS) { if (g_vol > 0) g_vol--; save_vol_state(); }
                 }
             } else if (ev.type == EV_ABS) {
                 if (ev.code == ABS_HAT0X) {
@@ -883,7 +906,7 @@ static void input_poll_cb(void) {
 
 static int16_t input_state_cb(unsigned port, unsigned device, unsigned index, unsigned id) {
     (void)index;
-    if (port != 0 || device != RETRO_DEVICE_JOYPAD || id >= 16) return 0;
+    if (port != 0 || (device & 0xFFu) != RETRO_DEVICE_JOYPAD || id >= 16) return 0;
     return g_joy[id];
 }
 
@@ -1060,9 +1083,15 @@ static int run_home_menu(const char *state_path,
             struct input_event ev;
             while (read(g_ev_fds[i], &ev, sizeof(ev)) == (ssize_t)sizeof(ev)) {
                 if (ev.type == EV_KEY && (ev.value == 1 || ev.value == 2)) {
-                    if (ev.code == KEY_VOLUMEUP) { if (g_vol < 15) g_vol++; save_vol_state(); }
-                    else if (ev.code == KEY_VOLUMEDOWN || ev.code == KEY_BACK) { if (g_vol > 0) g_vol--; save_vol_state(); }
-                    else if (ev.code == KEY_HOME || ev.code == KEY_ESC) h = 1;
+                    if (ev.code == KEY_VOLUMEUP || ev.code == KEY_EQUAL) { if (g_vol < 15) g_vol++; save_vol_state(); }
+                    else if (ev.code == KEY_VOLUMEDOWN || ev.code == KEY_BACK || ev.code == KEY_MINUS) { if (g_vol > 0) g_vol--; save_vol_state(); }
+                    else if (ev.value == 1) {
+                        if (ev.code == KEY_HOME || ev.code == KEY_ESC || ev.code == KEY_H || ev.code == BTN_MODE) h = 1;
+                        else if (ev.code == KEY_UP || ev.code == BTN_DPAD_UP) u = 1;
+                        else if (ev.code == KEY_DOWN || ev.code == BTN_DPAD_DOWN) d = 1;
+                        else if (ev.code == KEY_Z || ev.code == KEY_ENTER || ev.code == BTN_EAST) a = 1;
+                        else if (ev.code == KEY_X || ev.code == BTN_SOUTH) b = 1;
+                    }
                 }
             }
         }
@@ -1094,6 +1123,7 @@ static int run_home_menu(const char *state_path,
     }
 
     free(snap);
+    memset(g_ev_joy, 0, sizeof(g_ev_joy));
     wait_buttons_release();
     g_home_prev = 0;
     return action;
@@ -1158,6 +1188,7 @@ int main(int argc, char **argv) {
         load_vol_state();
         init_fb();
         init_input();
+        wait_buttons_release();
     }
 
     r_set_env(env_cb);

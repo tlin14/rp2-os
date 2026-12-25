@@ -47,7 +47,13 @@ override NETSURF_STRIP_BINARY := YES
 CFLAGS += -mcpu=cortex-a7 -mfpu=neon-vfpv4 -mfloat-abi=hard -O2 -Wno-error
 EOF
 
-    make -C "$SRC" TARGET=framebuffer PREFIX=/usr -j"$(nproc)"
+    if [ -f "$SRC/inst-framebuffer/build-stamp" ]; then
+      make -C "$SRC/libnsfb" clean NSSHARED="$SRC/buildsystem" || true
+      make -C "$SRC/libnsfb" PREFIX="$SRC/inst-framebuffer" NSSHARED="$SRC/buildsystem" WARNFLAGS="-Wall -W -Wno-error" DESTDIR= install -j"$(nproc)"
+      rm -f "$SRC/netsurf/nsfb"
+    else
+      make -C "$SRC" TARGET=framebuffer PREFIX=/usr -j"$(nproc)"
+    fi
     rm -rf /work/build/netsurf-install
     make -C "$SRC" TARGET=framebuffer PREFIX=/usr DESTDIR=/work/build/netsurf-install install
 

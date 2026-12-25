@@ -53,7 +53,7 @@ docker run --rm --platform=linux/arm/v7 \
     strip /work/build/rp2-retro
 
     gcc -O2 -mcpu=cortex-a7 -mfpu=neon-vfpv4 -mfloat-abi=hard \
-      /work/os/src/rp2_pcm_play.c -ldl -o /work/build/rp2-pcm-play
+      /work/os/src/rp2_pcm_play.c -ldl -lm -o /work/build/rp2-pcm-play
     strip /work/build/rp2-pcm-play
 
     echo "--- [3/4] Building initramfs.cpio.gz ---"
@@ -76,6 +76,8 @@ docker run --rm --platform=linux/arm/v7 \
              /work/build/staging/usr/bin /work/build/staging/usr/lib \
              /work/build/staging/usr/lib/libretro \
              /work/build/staging/usr/share/alsa \
+             /work/build/staging/usr/share/art \
+             /work/build/staging/usr/share/bible \
              /work/build/staging/usr/share/roms/nes \
              /work/build/staging/usr/share/roms/snes \
              /work/build/staging/lib /work/build/staging/system/bin \
@@ -88,9 +90,11 @@ docker run --rm --platform=linux/arm/v7 \
 
     cp /bin/busybox.static /work/build/staging/bin/busybox
     chmod 755 /work/build/staging/bin/busybox
-    for cmd in sh ls cat cp mv rm mkdir rmdir touch head tail wc uname id mount umount echo sleep grep sed awk cut sort uniq ps free top df vi sync reboot poweroff dmesg chmod chown ln ip ifconfig route udhcpc ping wget nslookup killall dirname mknod; do
+    for cmd in sh ash ls cat cp mv rm mkdir rmdir touch head tail wc uname id whoami hostname uptime date env printenv pwd printf echo sleep grep egrep fgrep sed awk cut sort uniq tr paste rev tac fold nl ps pgrep pkill pidof kill killall free top df du find xargs basename dirname readlink realpath stat dd tee expr seq md5sum sha256sum base64 diff tar gzip gunzip zcat unzip vi sync reboot poweroff dmesg chmod chown ln ip ifconfig route netstat arp udhcpc ping wget nslookup nc nproc lsof lsmod lsusb tree strings hexdump xxd clear time timeout watch true false test [ mknod mount umount mktemp which; do
       ln -sf busybox "/work/build/staging/bin/$cmd"
     done
+    printf "#!/bin/sh\nexec /bin/sh \"\$@\"\n" > /work/build/staging/bin/bash
+    chmod 755 /work/build/staging/bin/bash
     ln -sf /bin/busybox /work/build/staging/sbin/switch_root
     ln -sf /bin/sh /work/build/staging/sbin/sh
     ln -sf /bin/sh /work/build/staging/system/bin/sh
@@ -163,6 +167,10 @@ EOF
     fi
     cp /work/os/usr/share/roms/nes/*.nes /work/build/staging/usr/share/roms/nes/ 2>/dev/null || true
     cp /work/os/usr/share/roms/snes/*.smc /work/build/staging/usr/share/roms/snes/ 2>/dev/null || true
+    cp /work/os/usr/share/art/*.jpg /work/build/staging/usr/share/art/ 2>/dev/null || true
+    cp /work/os/usr/share/bible/bible.bin /work/build/staging/usr/share/bible/ 2>/dev/null || true
+    mkdir -p /work/build/staging/usr/share/bible/illus
+    cp /work/os/usr/share/bible/illus/*.jpg /work/build/staging/usr/share/bible/illus/ 2>/dev/null || true
     cp /work/build/llama-cli /work/build/staging/usr/bin/llama-cli
     if [ -x /work/build/ffmpeg ]; then
       cp /work/build/ffmpeg /work/build/staging/usr/bin/ffmpeg

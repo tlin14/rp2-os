@@ -21,8 +21,15 @@ static void hsv_to_rgb_u8(float h, uint8_t out[3]) {
 static void play_pcm_async_tones(const float *freqs, const float *starts, const float *durs,
                                  const float *amps, int count, float total_sec) {
     if (access("/dev/snd/pcmC0D0p", W_OK) != 0 || access("/usr/bin/rp2-pcm-play", X_OK) != 0) return;
+    boot_chime_stop();
     pid_t pid = fork();
-    if (pid != 0) return;
+    if (pid < 0) return;
+    if (pid > 0) {
+        g_chime_pid = pid;
+        return;
+    }
+    setpgid(0, 0);
+    close_retroid_input();
     int pfd[2];
     if (pipe(pfd) != 0) _exit(0);
     pid_t play = fork();
@@ -82,7 +89,24 @@ static void play_boot_chime_async(void) {
     play_pcm_async_tones(freqs, starts, durs, amps, 3, 1.35f);
 }
 
+#define MET_SYNC_MAGIC 0x5250324Du
+#define MET_SYNC_PATH  "/tmp/rp2_met_sync"
+
+typedef struct {
+    volatile uint32_t magic;
+    volatile uint32_t seq;
+    volatile int32_t active;
+    volatile int32_t bpm;
+    volatile int32_t beats_per_bar;
+    volatile int32_t beat;
+    volatile int64_t total_beats;
+    volatile double beat_origin_t;
+    volatile double period;
+} MetSync;
+
 static pid_t g_met_audio_pid = -1;
+static MetSync *g_met_sync = NULL;
+static int g_met_sync_fd = -1;
 
 static void metronome_audio_stop(void) {
     if (g_met_audio_pid > 0) {
@@ -94,6 +118,27 @@ static void metronome_audio_stop(void) {
         waitpid(g_met_audio_pid, NULL, 0);
         g_met_audio_pid = -1;
     }
+    if (g_met_sync) {
+        g_met_sync->active = 0;
+    }
+}
+
+static void metronome_sync_map(void) {
+    if (g_met_sync) return;
+    g_met_sync_fd = open(MET_SYNC_PATH, O_RDWR | O_CREAT | O_CLOEXEC, 0666);
+    if (g_met_sync_fd < 0) return;
+    if (ftruncate(g_met_sync_fd, (off_t)sizeof(MetSync)) != 0) {
+        close(g_met_sync_fd);
+        g_met_sync_fd = -1;
+        return;
+    }
+    void *m = mmap(NULL, sizeof(MetSync), PROT_READ | PROT_WRITE, MAP_SHARED, g_met_sync_fd, 0);
+    if (m == MAP_FAILED) {
+        close(g_met_sync_fd);
+        g_met_sync_fd = -1;
+        return;
+    }
+    g_met_sync = (MetSync *)m;
 }
 
 static void metronome_audio_start(int bpm, int beats_per_bar) {
@@ -103,6 +148,15 @@ static void metronome_audio_start(int bpm, int beats_per_bar) {
     if (beats_per_bar < 2) beats_per_bar = 4;
     if (access("/dev/snd/pcmC0D0p", F_OK) != 0 || access("/usr/bin/rp2-pcm-play", X_OK) != 0) return;
 
+    metronome_sync_map();
+    if (g_met_sync) {
+        memset(g_met_sync, 0, sizeof(*g_met_sync));
+        g_met_sync->magic = MET_SYNC_MAGIC;
+        g_met_sync->bpm = bpm;
+        g_met_sync->beats_per_bar = beats_per_bar;
+        g_met_sync->period = 60.0 / (double)bpm;
+    }
+
     pid_t pid = fork();
     if (pid < 0) return;
     if (pid > 0) {
@@ -111,67 +165,52 @@ static void metronome_audio_start(int bpm, int beats_per_bar) {
     }
 
     setpgid(0, 0);
-    (void)system("/usr/bin/rp2-audio init >/dev/null 2>&1");
-    char vcmd[64];
-    snprintf(vcmd, sizeof(vcmd), "/usr/bin/rp2-audio vol %d >/dev/null 2>&1", g_audio_vol);
-    (void)system(vcmd);
+    close_retroid_input();
+    int dn = open("/dev/null", O_WRONLY);
+    if (dn >= 0) { dup2(dn, STDOUT_FILENO); dup2(dn, STDERR_FILENO); close(dn); }
+    char bpm_s[16], bpb_s[16];
+    snprintf(bpm_s, sizeof(bpm_s), "%d", bpm);
+    snprintf(bpb_s, sizeof(bpb_s), "%d", beats_per_bar);
+    execl("/usr/bin/rp2-pcm-play", "rp2-pcm-play", "--metronome", bpm_s, bpb_s, MET_SYNC_PATH, (char *)NULL);
+    _exit(127);
+}
 
-    int pfd[2];
-    if (pipe(pfd) != 0) _exit(0);
-    pid_t play = fork();
-    if (play == 0) {
-        close(pfd[1]);
-        dup2(pfd[0], STDIN_FILENO);
-        close(pfd[0]);
-        int dn = open("/dev/null", O_WRONLY);
-        if (dn >= 0) { dup2(dn, STDOUT_FILENO); dup2(dn, STDERR_FILENO); close(dn); }
-        execl("/usr/bin/rp2-pcm-play", "rp2-pcm-play", "48000", (char *)NULL);
-        _exit(127);
+static int metronome_sync_sample(int *out_beat, int64_t *out_total, double *out_frac) {
+    if (g_met_audio_pid <= 0 || !g_met_sync) return 0;
+    MetSync snap;
+    int valid = 0;
+    for (int tries = 0; tries < 6; tries++) {
+        uint32_t s1 = g_met_sync->seq;
+        if (s1 & 1u) continue;
+        __sync_synchronize();
+        snap.magic = g_met_sync->magic;
+        snap.active = g_met_sync->active;
+        snap.beats_per_bar = g_met_sync->beats_per_bar;
+        snap.beat = g_met_sync->beat;
+        snap.total_beats = g_met_sync->total_beats;
+        snap.beat_origin_t = g_met_sync->beat_origin_t;
+        snap.period = g_met_sync->period;
+        __sync_synchronize();
+        if (g_met_sync->seq == s1) { valid = 1; break; }
     }
-    close(pfd[0]);
-    if (play > 0) {
-        const int sr = 48000;
-        int spb = (sr * 60) / bpm;
-        int click_len = (sr * 32) / 1000;
-        int16_t accent_buf[1600];
-        int16_t normal_buf[1600];
-        if (click_len > 1600) click_len = 1600;
-        for (int i = 0; i < click_len; i++) {
-            float t = (float)i / (float)sr;
-            float env = (t < 0.0015f) ? (t / 0.0015f) : expf(-7.5f * (t - 0.0015f) / 0.032f);
-            float sa = (0.72f * sinf(6.2831853f * 1760.0f * t) + 0.28f * sinf(6.2831853f * 3520.0f * t)) * env;
-            float sn = (0.75f * sinf(6.2831853f * 1046.5f * t) + 0.25f * sinf(6.2831853f * 2093.0f * t)) * env;
-            accent_buf[i] = (int16_t)(sa * 30000.0f);
-            normal_buf[i] = (int16_t)(sn * 24000.0f);
-        }
-
-        int16_t out[1024];
-        int beat = 0;
-        int pos = 0;
-        while (1) {
-            for (int i = 0; i < 512; i++) {
-                int16_t v = 0;
-                if (pos < click_len) {
-                    v = (beat == 0) ? accent_buf[pos] : normal_buf[pos];
-                }
-                out[i * 2] = v;
-                out[i * 2 + 1] = v;
-                pos++;
-                if (pos >= spb) {
-                    pos = 0;
-                    beat = (beat + 1) % beats_per_bar;
-                }
-            }
-            ssize_t w = write(pfd[1], out, sizeof(out));
-            if (w <= 0) break;
-        }
-        close(pfd[1]);
-        kill(play, SIGTERM);
-        waitpid(play, NULL, 0);
-    } else {
-        close(pfd[1]);
+    if (!valid || snap.magic != MET_SYNC_MAGIC || !snap.active || snap.period <= 0.0 || snap.beats_per_bar < 2) {
+        *out_beat = -1;
+        *out_total = 0;
+        *out_frac = 0.0;
+        return 1;
     }
-    _exit(0);
+    double now = mono_now();
+    double dt = now - snap.beat_origin_t;
+    if (dt < 0.0) dt = 0.0;
+    int64_t adv = (int64_t)floor(dt / snap.period);
+    int64_t tb = snap.total_beats + adv;
+    double frac = (dt - (double)adv * snap.period) / snap.period;
+    if (frac < 0.0) frac = 0.0;
+    if (frac >= 1.0) frac = 0.9999;
+    *out_total = tb;
+    *out_beat = (int)(tb % (int64_t)snap.beats_per_bar);
+    *out_frac = frac;
+    return 1;
 }
 
 static int point_in_spark(float x, float y, float r_outer, float r_inner) {
@@ -186,86 +225,94 @@ static int point_in_spark(float x, float y, float r_outer, float r_inner) {
     return 0;
 }
 
-static void draw_rainbow_boot_intro(Framebuffer *fb, int in_fds[MAX_EVENTS], int in_cnt) {
+static void draw_rainbow_boot_frame(Framebuffer *fb, int f, int total_frames) {
     const Theme *th = &THEMES[g_theme_idx];
     int is_light = (g_theme_idx == 1);
     int cx = fb->width / 2;
     int cy = fb->height / 2;
-    play_boot_chime_async();
 
+    float t = (float)f / (float)(total_frames - 1);
+    float pop = (t < 0.28f) ? (t / 0.28f) : 1.0f;
+    float ease_pop = 1.0f - powf(1.0f - pop, 3.0f);
+    float scale = 0.28f + 0.72f * ease_pop;
+    if (t > 0.22f && t < 0.36f) {
+        scale += 0.07f * sinf((t - 0.22f) / 0.14f * 3.14159f);
+    }
+
+    float fade = 1.0f;
+    if (t < 0.10f) fade = t / 0.10f;
+    else if (t > 0.84f) fade = (1.0f - t) / 0.16f;
+    if (fade < 0.0f) fade = 0.0f;
+
+    float ring_rot = t * 360.0f;
+    float spark_rad = (1.0f - powf(1.0f - (t < 0.82f ? t / 0.82f : 1.0f), 2.4f)) * 540.0f * (3.14159265f / 180.0f);
+    float cs = cosf(-spark_rad);
+    float sn = sinf(-spark_rad);
+
+    fb_fill_rect_rgb(fb, 0, 0, fb->width, fb->height, th->bg);
+
+    float outer_r = 52.0f * scale;
+    float inner_r = 47.5f * scale;
+    float spark_r = 29.0f * scale;
+    float spark_in = 7.2f * scale;
+    int bound = (int)(outer_r + 14.0f);
+
+    for (int dy = -bound; dy <= bound; dy++) {
+        for (int dx = -bound; dx <= bound; dx++) {
+            float dist = sqrtf((float)(dx * dx + dy * dy));
+            if (dist > outer_r + 10.0f) continue;
+
+            float ang = atan2f((float)dy, (float)dx) * (180.0f / 3.14159265f) + ring_rot;
+            if (dist >= inner_r - 1.0f && dist <= outer_r + 1.0f) {
+                float a = 1.0f;
+                if (dist < inner_r) a = 1.0f - (inner_r - dist);
+                else if (dist > outer_r) a = 1.0f - (dist - outer_r);
+                if (a > 0.0f) {
+                    uint8_t col[3];
+                    hsv_to_rgb_u8(ang, col);
+                    fb_blend_pixel(fb, cx + dx, cy + dy, col[0], col[1], col[2], (uint8_t)(a * fade * 255.0f));
+                }
+            } else if (dist > outer_r + 1.0f && dist < outer_r + 10.0f) {
+                float g = (1.0f - (dist - outer_r) / 10.0f);
+                uint8_t col[3];
+                hsv_to_rgb_u8(ang, col);
+                fb_blend_pixel(fb, cx + dx, cy + dy, col[0], col[1], col[2], (uint8_t)(g * g * fade * (is_light ? 34.0f : 56.0f)));
+            } else if (dist < spark_r + 2.0f) {
+                float rx = (float)dx * cs - (float)dy * sn;
+                float ry = (float)dx * sn + (float)dy * cs;
+                if (point_in_spark(rx, ry, spark_r, spark_in)) {
+                    float diag = ((float)dx * 0.78f + (float)dy * 0.62f) / (2.0f * spark_r) + 0.5f;
+                    if (diag < 0.0f) diag = 0.0f;
+                    if (diag > 1.0f) diag = 1.0f;
+                    uint8_t col[3];
+                    hsv_to_rgb_u8(185.0f + diag * 215.0f + ring_rot * 0.35f, col);
+                    float core = 1.0f - (dist / (spark_r * 1.15f));
+                    if (core < 0.0f) core = 0.0f;
+                    float glow = is_light ? (core * 0.14f) : (core * 0.32f);
+                    uint8_t r = (uint8_t)((float)col[0] + (255.0f - (float)col[0]) * glow);
+                    uint8_t g = (uint8_t)((float)col[1] + (255.0f - (float)col[1]) * glow);
+                    uint8_t b = (uint8_t)((float)col[2] + (255.0f - (float)col[2]) * glow);
+                    fb_blend_pixel(fb, cx + dx, cy + dy, r, g, b, (uint8_t)(fade * 255.0f));
+                }
+            }
+        }
+    }
+}
+
+static void draw_rainbow_boot_intro(Framebuffer *fb, int in_fds[MAX_EVENTS], int in_cnt) {
+    play_boot_chime_async();
     const int total_frames = 96;
     for (int f = 0; f < total_frames; f++) {
         UiButton b = poll_button_nowait(in_fds, in_cnt);
         if (b != UI_NONE) break;
-
-        float t = (float)f / (float)(total_frames - 1);
-        float pop = (t < 0.28f) ? (t / 0.28f) : 1.0f;
-        float ease_pop = 1.0f - powf(1.0f - pop, 3.0f);
-        float scale = 0.28f + 0.72f * ease_pop;
-        if (t > 0.22f && t < 0.36f) {
-            scale += 0.07f * sinf((t - 0.22f) / 0.14f * 3.14159f);
-        }
-
-        float fade = 1.0f;
-        if (t < 0.10f) fade = t / 0.10f;
-        else if (t > 0.84f) fade = (1.0f - t) / 0.16f;
-        if (fade < 0.0f) fade = 0.0f;
-
-        float ring_rot = t * 360.0f;
-        float spark_rad = (1.0f - powf(1.0f - (t < 0.82f ? t / 0.82f : 1.0f), 2.4f)) * 540.0f * (3.14159265f / 180.0f);
-        float cs = cosf(-spark_rad);
-        float sn = sinf(-spark_rad);
-
-        fb_fill_rect_rgb(fb, 0, 0, fb->width, fb->height, th->bg);
-
-        float outer_r = 52.0f * scale;
-        float inner_r = 47.5f * scale;
-        float spark_r = 29.0f * scale;
-        float spark_in = 7.2f * scale;
-        int bound = (int)(outer_r + 14.0f);
-
-        for (int dy = -bound; dy <= bound; dy++) {
-            for (int dx = -bound; dx <= bound; dx++) {
-                float dist = sqrtf((float)(dx * dx + dy * dy));
-                if (dist > outer_r + 10.0f) continue;
-
-                float ang = atan2f((float)dy, (float)dx) * (180.0f / 3.14159265f) + ring_rot;
-                if (dist >= inner_r - 1.0f && dist <= outer_r + 1.0f) {
-                    float a = 1.0f;
-                    if (dist < inner_r) a = 1.0f - (inner_r - dist);
-                    else if (dist > outer_r) a = 1.0f - (dist - outer_r);
-                    if (a > 0.0f) {
-                        uint8_t col[3];
-                        hsv_to_rgb_u8(ang, col);
-                        fb_blend_pixel(fb, cx + dx, cy + dy, col[0], col[1], col[2], (uint8_t)(a * fade * 255.0f));
-                    }
-                } else if (dist > outer_r + 1.0f && dist < outer_r + 10.0f) {
-                    float g = (1.0f - (dist - outer_r) / 10.0f);
-                    uint8_t col[3];
-                    hsv_to_rgb_u8(ang, col);
-                    fb_blend_pixel(fb, cx + dx, cy + dy, col[0], col[1], col[2], (uint8_t)(g * g * fade * (is_light ? 34.0f : 56.0f)));
-                } else if (dist < spark_r + 2.0f) {
-                    float rx = (float)dx * cs - (float)dy * sn;
-                    float ry = (float)dx * sn + (float)dy * cs;
-                    if (point_in_spark(rx, ry, spark_r, spark_in)) {
-                        if (is_light) {
-                            float diag = ((float)dx + (float)dy) / (2.0f * spark_r) + 0.5f;
-                            if (diag < 0.0f) diag = 0.0f;
-                            if (diag > 1.0f) diag = 1.0f;
-                            uint8_t col[3];
-                            hsv_to_rgb_u8(diag * 300.0f, col);
-                            fb_blend_pixel(fb, cx + dx, cy + dy, col[0], col[1], col[2], (uint8_t)(fade * 255.0f));
-                        } else {
-                            fb_blend_pixel(fb, cx + dx, cy + dy, 255, 248, 214, (uint8_t)(fade * 255.0f));
-                        }
-                    }
-                }
-            }
-        }
+        draw_rainbow_boot_frame(fb, f, total_frames);
         fb_present(fb);
         usleep(16600);
     }
-    while (waitpid(-1, NULL, WNOHANG) > 0) {}
+    pid_t reaped;
+    while ((reaped = waitpid(-1, NULL, WNOHANG)) > 0) {
+        if (reaped == g_chime_pid) g_chime_pid = -1;
+    }
 }
 
 #endif

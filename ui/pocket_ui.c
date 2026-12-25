@@ -22,6 +22,9 @@
 #include <unistd.h>
 
 #include "app_icons.h"
+#include "art_catalog.h"
+#include "bible_illus.h"
+#include "bible_serif_font.h"
 #include "circus_screens.h"
 #include "contra_screens.h"
 #include "emerald_screens.h"
@@ -161,7 +164,8 @@ typedef enum {
     SUB_GOOGLE,
     SUB_FILES,
     SUB_CHATGPT,
-    SUB_MEDIA,
+    SUB_VIDEO,
+    SUB_MUSIC,
     SUB_EMAIL,
     SUB_BIBLE,
     SUB_WEATHER,
@@ -169,6 +173,7 @@ typedef enum {
     SUB_METRONOME,
     SUB_PHOTOS,
     SUB_ARTWALL,
+    SUB_TERMINAL,
     SUB_SEARCH,
     SUB_MODELS
 } SubView;
@@ -180,7 +185,12 @@ typedef enum {
     OSK_GOOGLE,
     OSK_CHATGPT,
     OSK_CHATGPT_KEY,
-    OSK_WEATHER_CITY
+    OSK_WEATHER_CITY,
+    OSK_MAIL_EMAIL,
+    OSK_MAIL_PASS,
+    OSK_MAIL_SERVER,
+    OSK_TERM,
+    OSK_CLOCK_CITY
 } OskMode;
 
 static OskMode g_osk_mode = OSK_CHAT;
@@ -289,6 +299,29 @@ static const char *OSK_ROWS[4] = {
     "ASDFGHJKL-",
     "ZXCVBNM,.?"
 };
+static const char *OSK_LAYERS[3][4] = {
+    {
+        "1234567890",
+        "qwertyuiop",
+        "asdfghjkl@",
+        "zxcvbnm._-"
+    },
+    {
+        "1234567890",
+        "QWERTYUIOP",
+        "ASDFGHJKL@",
+        "ZXCVBNM,.?"
+    },
+    {
+        "!@#$%^&*()",
+        "-_=+[]{}|;",
+        ":'\",.<>/?~",
+        "1234567890"
+    }
+};
+static const char *OSK_LAYER_NAMES[3] = { "abc", "ABC", "!@#" };
+static int g_osk_layer = 1;
+static int g_osk_show_secret = 0;
 static int g_osk_r = 1;
 static int g_osk_c = 0;
 static int g_osk_sug_idx = 0;
@@ -431,7 +464,139 @@ static int poll_osk_llm_sug(void) {
     return changed;
 }
 
+typedef struct {
+    const char *name;
+    int off_sec;
+} ClockCityPreset;
+
+static const ClockCityPreset CLOCK_CITY_PRESETS[] = {
+    { "San Francisco", -8 * 3600 },
+    { "Los Angeles", -8 * 3600 },
+    { "Seattle", -8 * 3600 },
+    { "Vancouver", -8 * 3600 },
+    { "Denver", -7 * 3600 },
+    { "Phoenix", -7 * 3600 },
+    { "Chicago", -6 * 3600 },
+    { "Austin", -6 * 3600 },
+    { "Mexico City", -6 * 3600 },
+    { "New York", -5 * 3600 },
+    { "Boston", -5 * 3600 },
+    { "Miami", -5 * 3600 },
+    { "Toronto", -5 * 3600 },
+    { "Honolulu", -10 * 3600 },
+    { "Anchorage", -9 * 3600 },
+    { "Sao Paulo", -3 * 3600 },
+    { "Buenos Aires", -3 * 3600 },
+    { "London", 0 },
+    { "Dublin", 0 },
+    { "Lisbon", 0 },
+    { "Paris", 1 * 3600 },
+    { "Berlin", 1 * 3600 },
+    { "Madrid", 1 * 3600 },
+    { "Rome", 1 * 3600 },
+    { "Amsterdam", 1 * 3600 },
+    { "Zurich", 1 * 3600 },
+    { "Stockholm", 1 * 3600 },
+    { "Athens", 2 * 3600 },
+    { "Cairo", 2 * 3600 },
+    { "Istanbul", 3 * 3600 },
+    { "Moscow", 3 * 3600 },
+    { "Dubai", 4 * 3600 },
+    { "Mumbai", 5 * 3600 + 1800 },
+    { "New Delhi", 5 * 3600 + 1800 },
+    { "Bangkok", 7 * 3600 },
+    { "Singapore", 8 * 3600 },
+    { "Hong Kong", 8 * 3600 },
+    { "Taipei", 8 * 3600 },
+    { "Shanghai", 8 * 3600 },
+    { "Beijing", 8 * 3600 },
+    { "Shenzhen", 8 * 3600 },
+    { "Seoul", 9 * 3600 },
+    { "Tokyo", 9 * 3600 },
+    { "Osaka", 9 * 3600 },
+    { "Sydney", 11 * 3600 },
+    { "Melbourne", 11 * 3600 },
+    { "Auckland", 13 * 3600 },
+    { "UTC", 0 }
+};
+#define CLOCK_CITY_PRESET_CNT ((int)(sizeof(CLOCK_CITY_PRESETS) / sizeof(CLOCK_CITY_PRESETS[0])))
+
 static void get_osk_suggestions(const char *prompt, const char *out[3]) {
+    if (g_osk_mode == OSK_CLOCK_CITY || g_osk_mode == OSK_WEATHER_CITY) {
+        size_t plen = strlen(prompt);
+        int found = 0;
+        if (plen > 0) {
+            for (int i = 0; i < CLOCK_CITY_PRESET_CNT && found < 3; i++) {
+                if (strncasecmp(CLOCK_CITY_PRESETS[i].name, prompt, plen) == 0) {
+                    out[found++] = CLOCK_CITY_PRESETS[i].name;
+                }
+            }
+            for (int i = 0; i < CLOCK_CITY_PRESET_CNT && found < 3; i++) {
+                if (strcasestr(CLOCK_CITY_PRESETS[i].name, prompt)) {
+                    int dup = 0;
+                    for (int j = 0; j < found; j++) if (strcmp(out[j], CLOCK_CITY_PRESETS[i].name) == 0) dup = 1;
+                    if (!dup) out[found++] = CLOCK_CITY_PRESETS[i].name;
+                }
+            }
+        }
+        const char *defs[3] = { "San Francisco", "Tokyo", "London" };
+        for (int i = 0; found < 3 && i < 3; i++) {
+            int dup = 0;
+            for (int j = 0; j < found; j++) if (strcmp(out[j], defs[i]) == 0) dup = 1;
+            if (!dup) out[found++] = defs[i];
+        }
+        return;
+    }
+    if (g_osk_mode == OSK_TERM) {
+        if (prompt[0] == '\0') {
+            out[0] = "ls -la";
+            out[1] = "df -h";
+            out[2] = "cd /mnt/sd";
+            return;
+        }
+        static const char *TERM_DICT[] = {
+            "ls", "cd", "cat", "ps", "free", "df", "du", "ip", "iw", "dmesg",
+            "tail", "head", "grep", "find", "top", "kill", "killall", "chmod",
+            "mkdir", "rm", "cp", "mv", "ping", "curl", "amixer", "uptime",
+            "uname", "pwd", "env", "which", "clear", "reboot", "poweroff",
+            "/mnt/sd/", "/mnt/internal/", "/usr/bin/", "/tmp/", "| tail -n 20", "&& "
+        };
+        const int td_cnt = (int)(sizeof(TERM_DICT) / sizeof(TERM_DICT[0]));
+        const char *last_sp = strrchr(prompt, ' ');
+        const char *prefix = last_sp ? (last_sp + 1) : prompt;
+        size_t plen = strlen(prefix);
+        int found = 0;
+        if (plen > 0) {
+            for (int i = 0; i < td_cnt && found < 3; i++) {
+                if (strncmp(TERM_DICT[i], prefix, plen) == 0) out[found++] = TERM_DICT[i];
+            }
+        }
+        const char *fallbacks[3] = { "/mnt/sd/", "| tail -n 20", "&& " };
+        for (int i = 0; found < 3 && i < 3; i++) {
+            int dup = 0;
+            for (int j = 0; j < found; j++) if (strcmp(out[j], fallbacks[i]) == 0) dup = 1;
+            if (!dup) out[found++] = fallbacks[i];
+        }
+        return;
+    }
+    if (g_osk_mode == OSK_MAIL_EMAIL) {
+        out[0] = "@gmail.com";
+        out[1] = "@icloud.com";
+        out[2] = "@outlook.com";
+        return;
+    }
+    if (g_osk_mode == OSK_MAIL_SERVER) {
+        out[0] = "imap.gmail.com:993";
+        out[1] = "imap.mail.me.com:993";
+        out[2] = "imap.fastmail.com:993";
+        return;
+    }
+    if (g_osk_mode == OSK_MAIL_PASS || g_osk_mode == OSK_WIFI_PASS || g_osk_mode == OSK_CHATGPT_KEY) {
+        out[0] = "abc";
+        out[1] = "ABC";
+        out[2] = "!@#";
+        return;
+    }
     const char *last_sp = strrchr(prompt, ' ');
     const char *prefix = last_sp ? (last_sp + 1) : prompt;
     size_t plen = strlen(prefix);
@@ -492,6 +657,54 @@ static void get_osk_suggestions(const char *prompt, const char *out[3]) {
 }
 
 static void apply_osk_suggestion(const char *word) {
+    if (g_osk_mode == OSK_CLOCK_CITY || g_osk_mode == OSK_WEATHER_CITY) {
+        snprintf(g_custom_prompt, sizeof(g_custom_prompt), "%s", word);
+        return;
+    }
+    if (g_osk_mode == OSK_TERM) {
+        if (g_custom_prompt[0] == '\0') {
+            snprintf(g_custom_prompt, sizeof(g_custom_prompt), "%s", word);
+            return;
+        }
+        if (word[0] == '|' || word[0] == '&') {
+            size_t len = strlen(g_custom_prompt);
+            size_t wlen = strlen(word);
+            int need_sp = (len > 0 && g_custom_prompt[len - 1] != ' ');
+            if (len + (size_t)need_sp + wlen + 1 < sizeof(g_custom_prompt)) {
+                if (need_sp) g_custom_prompt[len++] = ' ';
+                memcpy(g_custom_prompt + len, word, wlen + 1);
+            }
+            return;
+        }
+        char *last_sp = strrchr(g_custom_prompt, ' ');
+        size_t keep = last_sp ? (size_t)(last_sp - g_custom_prompt + 1) : 0;
+        size_t wlen = strlen(word);
+        int trail_sp = (word[wlen - 1] != '/');
+        if (keep + wlen + (size_t)trail_sp + 1 < sizeof(g_custom_prompt)) {
+            memcpy(g_custom_prompt + keep, word, wlen);
+            if (trail_sp) g_custom_prompt[keep + wlen] = ' ';
+            g_custom_prompt[keep + wlen + (size_t)trail_sp] = '\0';
+        }
+        return;
+    }
+    if (g_osk_mode == OSK_MAIL_EMAIL) {
+        size_t len = strlen(g_custom_prompt);
+        size_t wlen = strlen(word);
+        if (len + wlen + 1 < sizeof(g_custom_prompt)) {
+            memcpy(g_custom_prompt + len, word, wlen + 1);
+        }
+        return;
+    }
+    if (g_osk_mode == OSK_MAIL_SERVER) {
+        snprintf(g_custom_prompt, sizeof(g_custom_prompt), "%s", word);
+        return;
+    }
+    if (g_osk_mode == OSK_MAIL_PASS || g_osk_mode == OSK_WIFI_PASS || g_osk_mode == OSK_CHATGPT_KEY) {
+        if (strcmp(word, "abc") == 0) g_osk_layer = 0;
+        else if (strcmp(word, "ABC") == 0) g_osk_layer = 1;
+        else if (strcmp(word, "!@#") == 0) g_osk_layer = 2;
+        return;
+    }
     char *last_sp = strrchr(g_custom_prompt, ' ');
     size_t keep = last_sp ? (size_t)(last_sp - g_custom_prompt + 1) : 0;
     size_t wlen = strlen(word);
@@ -846,7 +1059,7 @@ static int fb_init(Framebuffer *fb) {
     const char *paths[] = { "/dev/fb0", "/dev/graphics/fb0" };
     fb->fd = -1;
     for (int i = 0; i < 2; i++) {
-        fb->fd = open(paths[i], O_RDWR);
+        fb->fd = open(paths[i], O_RDWR | O_CLOEXEC);
         if (fb->fd >= 0) break;
     }
     if (fb->fd < 0) {
@@ -922,9 +1135,39 @@ static uint8_t g_rp2_prev[RP2_TOTAL_BYTES];
 static int g_adc_prev_dir[2] = { 0, 0 };
 static int g_rp2_ready = 0;
 static int g_rp2_base_init = 0;
+static int g_rp2_retry_tick = 0;
+static pid_t g_chime_pid = -1;
+
+static void boot_chime_stop(void) {
+    if (g_chime_pid > 0) {
+        if (waitpid(g_chime_pid, NULL, WNOHANG) != g_chime_pid) {
+            kill(-g_chime_pid, SIGTERM);
+            kill(g_chime_pid, SIGTERM);
+            usleep(15000);
+            kill(-g_chime_pid, SIGKILL);
+            kill(g_chime_pid, SIGKILL);
+            waitpid(g_chime_pid, NULL, 0);
+        }
+        g_chime_pid = -1;
+    }
+}
+
+static void close_retroid_input(void) {
+    if (g_retroid_fd >= 0) {
+        close(g_retroid_fd);
+        g_retroid_fd = -1;
+        g_rp2_ready = 0;
+    }
+}
 
 static void open_retroid_input(void) {
-    g_retroid_fd = open("/dev/retroid_input", O_RDONLY);
+    close_retroid_input();
+    for (int attempt = 0; attempt < 50; attempt++) {
+        g_retroid_fd = open("/dev/retroid_input", O_RDONLY | O_CLOEXEC);
+        if (g_retroid_fd >= 0) break;
+        if (errno != EBUSY && errno != EINTR) return;
+        usleep(10000);
+    }
     if (g_retroid_fd < 0) return;
     for (int i = 0; i < RP2_GPIO_COUNT; i++) {
         ioctl(g_retroid_fd, RETROID_IOCTL_ADD_GPIO, RP2_GPIOS[i].gpio);
@@ -936,8 +1179,12 @@ static void open_retroid_input(void) {
         if (!g_rp2_base_init) {
             memcpy(g_rp2_base, init_buf, sizeof(init_buf));
             g_rp2_base_init = 1;
-            FILE *bf = fopen("/tmp/rp2_base", "wb");
-            if (bf) { fwrite(g_rp2_base, 1, sizeof(g_rp2_base), bf); fclose(bf); }
+            FILE *bf = fopen("/tmp/rp2_base.tmp", "wb");
+            if (bf) {
+                fwrite(g_rp2_base, 1, sizeof(g_rp2_base), bf);
+                fclose(bf);
+                rename("/tmp/rp2_base.tmp", "/tmp/rp2_base");
+            }
         }
         memcpy(g_rp2_prev, init_buf, sizeof(init_buf));
         g_rp2_ready = 1;
@@ -948,11 +1195,9 @@ static void drain_input_events(int fds[MAX_EVENTS], int count);
 
 static void launch_retro_game(const char *core, const char *rom, int in_fds[MAX_EVENTS], int in_cnt) {
     if (access(core, R_OK) != 0 || access(rom, R_OK) != 0) return;
-    if (g_retroid_fd >= 0) {
-        close(g_retroid_fd);
-        g_retroid_fd = -1;
-        g_rp2_ready = 0;
-    }
+    boot_chime_stop();
+    stop_osk_llm_sug();
+    close_retroid_input();
     pid_t pid = fork();
     if (pid == 0) {
         execl("/usr/bin/rp2-retro", "rp2-retro", core, rom, (char *)NULL);
@@ -971,7 +1216,13 @@ static void launch_retro_game(const char *core, const char *rom, int in_fds[MAX_
 }
 
 static UiButton poll_retroid_gpio(void) {
-    if (g_retroid_fd < 0 || !g_rp2_ready) return UI_NONE;
+    if (g_retroid_fd < 0) {
+        if ((++g_rp2_retry_tick % 20) == 0 && access("/dev/retroid_input", R_OK) == 0) {
+            open_retroid_input();
+        }
+        return UI_NONE;
+    }
+    if (!g_rp2_ready) return UI_NONE;
     uint8_t cur[RP2_TOTAL_BYTES];
     if (read(g_retroid_fd, cur, sizeof(cur)) != RP2_TOTAL_BYTES) return UI_NONE;
     UiButton pressed = UI_NONE;
@@ -1012,7 +1263,7 @@ static int open_input_devices(int fds[MAX_EVENTS]) {
     for (int i = 0; i < MAX_EVENTS; i++) {
         char path[64];
         snprintf(path, sizeof(path), "/dev/input/event%d", i);
-        int fd = open(path, O_RDONLY | O_NONBLOCK);
+        int fd = open(path, O_RDONLY | O_NONBLOCK | O_CLOEXEC);
         if (fd >= 0) fds[count++] = fd;
     }
     return count;
@@ -1845,8 +2096,15 @@ static void goog_launch_netsurf(Framebuffer *fb, const char *url, int in_fds[MAX
         fprintf(cf, "window_height:480\n");
         fprintf(cf, "fb_toolbar_layout:blfrcu\n");
         fprintf(cf, "http_proxy:0\n");
+        fprintf(cf, "memory_cache_size:25165824\n");
+        fprintf(cf, "disc_cache_size:0\n");
+        fprintf(cf, "animate_images:0\n");
         fclose(cf);
     }
+    boot_chime_stop();
+    stop_osk_llm_sug();
+    close_retroid_input();
+    int failed = 0;
     pid_t pid = fork();
     if (pid == 0) {
         setenv("HOME", "/tmp", 1);
@@ -1859,9 +2117,16 @@ static void goog_launch_netsurf(Framebuffer *fb, const char *url, int in_fds[MAX
     if (pid > 0) {
         int st = 0;
         waitpid(pid, &st, 0);
+        if (WIFSIGNALED(st) || (WIFEXITED(st) && WEXITSTATUS(st) != 0)) failed = 1;
+    } else {
+        failed = 1;
     }
     usleep(120000);
+    open_retroid_input();
     drain_input_events(in_fds, in_cnt);
+    if (failed) {
+        web_open_url(fb, url, 1);
+    }
 }
 
 static void goog_open_wiki_browser(Framebuffer *fb, const char *title, int in_fds[MAX_EVENTS], int in_cnt) {
@@ -2608,6 +2873,9 @@ static int yt_resolve_stream_urls(const char *video_id, char *vid_url, size_t vi
     return found;
 }
 
+static void app_set_hint(const char *title, const char *hint);
+static void draw_app_hint_overlay(Framebuffer *fb);
+
 static int yt_play_video(Framebuffer *fb, int in_fds[MAX_EVENTS], int in_cnt, const YtVideo *v) {
     const Theme *th = &THEMES[g_theme_idx];
     uint8_t black[3] = { 8, 10, 14 };
@@ -2656,7 +2924,7 @@ static int yt_play_video(Framebuffer *fb, int in_fds[MAX_EVENTS], int in_cnt, co
         pid_t w = waitpid(fpid, &fst, WNOHANG);
         if (w == fpid) break;
         UiButton b = poll_button_nowait(in_fds, in_cnt);
-        if (b == UI_B || b == UI_HOME || b == UI_SELECT) {
+        if (b == UI_B || b == UI_HOME) {
             kill(-fpid, SIGTERM); usleep(40000); kill(-fpid, SIGKILL); waitpid(fpid, NULL, 0);
             return 0;
         }
@@ -2711,33 +2979,36 @@ static int yt_play_video(Framebuffer *fb, int in_fds[MAX_EVENTS], int in_cnt, co
 
         size_t got = 0;
         int frames = 0;
-        int show_hud = 72;
+        int show_hud = 0;
+        int show_hint = 0;
         int do_seek = 0;
         int running = 1;
+        app_set_hint("YOUTUBE PLAYER", "L1/R1: Seek 10s   L2/R2: Video   VOL+/-: Volume   B: Stop   HOME: Exit");
         struct timespec last_ft;
         clock_gettime(CLOCK_MONOTONIC, &last_ft);
 
         while (running) {
             UiButton b = poll_button_nowait(in_fds, in_cnt);
-            if (b == UI_B || b == UI_HOME || b == UI_SELECT) { action = 0; running = 0; playing_video = 0; break; }
-            if (b == UI_L2) { action = -1; running = 0; playing_video = 0; break; }
-            if (b == UI_R2) { action = 1; running = 0; playing_video = 0; break; }
-            if (b == UI_L1 || b == UI_LEFT) {
+            if (b == UI_SELECT) show_hint = !show_hint;
+            else if (b == UI_B || b == UI_HOME) { action = 0; running = 0; playing_video = 0; break; }
+            else if (b == UI_L2) { action = -1; running = 0; playing_video = 0; break; }
+            else if (b == UI_R2) { action = 1; running = 0; playing_video = 0; break; }
+            else if (b == UI_L1 || b == UI_LEFT) {
                 int cur = seek_sec + frames / 24;
                 seek_sec = (cur > 10) ? (cur - 10) : 0;
                 do_seek = 1;
                 running = 0;
                 break;
             }
-            if (b == UI_R1 || b == UI_RIGHT) {
+            else if (b == UI_R1 || b == UI_RIGHT) {
                 seek_sec = seek_sec + frames / 24 + 10;
                 do_seek = 1;
                 running = 0;
                 break;
             }
-            if (b == UI_VOL_UP) { set_system_vol(g_audio_vol + 2); show_hud = 60; }
-            if (b == UI_VOL_DOWN) { set_system_vol(g_audio_vol - 2); show_hud = 60; }
-            if (b == UI_A || b == UI_X) show_hud = (show_hud > 0) ? 0 : 72;
+            else if (b == UI_VOL_UP) { set_system_vol(g_audio_vol + 2); show_hud = 60; }
+            else if (b == UI_VOL_DOWN) { set_system_vol(g_audio_vol - 2); show_hud = 60; }
+            else if (b == UI_A || b == UI_X) show_hud = (show_hud > 0) ? 0 : 72;
 
             for (int tries = 0; tries < 64; tries++) {
                 ssize_t n = read(pipefd[0], frame_buf + got, frame_bytes - got);
@@ -2785,31 +3056,32 @@ static int yt_play_video(Framebuffer *fb, int in_fds[MAX_EVENTS], int in_cnt, co
                     char hud_l[96];
                     snprintf(hud_l, sizeof(hud_l), "%02d:%02d  Vol %d  |  %s", cur_s / 60, cur_s % 60, g_audio_vol, v->title);
                     fb_fill_rect_rgb(fb, 0, fb->height - 34, fb->width, 34, hud_bg);
-                    fb_draw_hd_text(fb, &FONT_SM, 12, fb->height - 26, fb->width - 270, hud_l, white);
-                    fb_draw_hd_text(fb, &FONT_XS, fb->width - 252, fb->height - 23, 242, "L1/R1: Seek  L2/R2: Video  B: Stop", th->accent2);
+                    fb_draw_hd_text(fb, &FONT_SM, 12, fb->height - 26, fb->width - 24, hud_l, white);
                 }
+                if (show_hint) draw_app_hint_overlay(fb);
                 fb_present(fb);
                 while (running) {
                     UiButton pb = poll_button_nowait(in_fds, in_cnt);
-                    if (pb == UI_B || pb == UI_HOME || pb == UI_SELECT) { action = 0; running = 0; playing_video = 0; break; }
-                    if (pb == UI_L2) { action = -1; running = 0; playing_video = 0; break; }
-                    if (pb == UI_R2) { action = 1; running = 0; playing_video = 0; break; }
-                    if (pb == UI_L1 || pb == UI_LEFT) {
+                    if (pb == UI_SELECT) show_hint = !show_hint;
+                    else if (pb == UI_B || pb == UI_HOME) { action = 0; running = 0; playing_video = 0; break; }
+                    else if (pb == UI_L2) { action = -1; running = 0; playing_video = 0; break; }
+                    else if (pb == UI_R2) { action = 1; running = 0; playing_video = 0; break; }
+                    else if (pb == UI_L1 || pb == UI_LEFT) {
                         int cur = seek_sec + frames / 24;
                         seek_sec = (cur > 10) ? (cur - 10) : 0;
                         do_seek = 1;
                         running = 0;
                         break;
                     }
-                    if (pb == UI_R1 || pb == UI_RIGHT) {
+                    else if (pb == UI_R1 || pb == UI_RIGHT) {
                         seek_sec = seek_sec + frames / 24 + 10;
                         do_seek = 1;
                         running = 0;
                         break;
                     }
-                    if (pb == UI_VOL_UP) { set_system_vol(g_audio_vol + 2); show_hud = 60; }
-                    if (pb == UI_VOL_DOWN) { set_system_vol(g_audio_vol - 2); show_hud = 60; }
-                    if (pb == UI_A || pb == UI_X) show_hud = (show_hud > 0) ? 0 : 72;
+                    else if (pb == UI_VOL_UP) { set_system_vol(g_audio_vol + 2); show_hud = 60; }
+                    else if (pb == UI_VOL_DOWN) { set_system_vol(g_audio_vol - 2); show_hud = 60; }
+                    else if (pb == UI_A || pb == UI_X) show_hud = (show_hud > 0) ? 0 : 72;
                     struct timespec now_ft;
                     clock_gettime(CLOCK_MONOTONIC, &now_ft);
                     long el_us = (now_ft.tv_sec - last_ft.tv_sec) * 1000000L + (now_ft.tv_nsec - last_ft.tv_nsec) / 1000L;
@@ -3103,63 +3375,8 @@ static int hd_center_y(const HdFont *font, int box_y, int box_h) {
 
 static void draw_app_chrome(Framebuffer *fb, const char *app_title, const char *footer_hint) {
     const Theme *th = &THEMES[g_theme_idx];
-
+    app_set_hint(app_title, footer_hint);
     fb_fill_rect_rgb(fb, 0, 0, fb->width, fb->height, th->bg);
-
-    fb_fill_rect_rgb(fb, 0, 0, fb->width, 32, th->panel);
-    fb_fill_rect_rgb(fb, 0, 31, fb->width, 1, th->border);
-    int ty = hd_center_y(&FONT_SM, 0, 32);
-    int sty = hd_center_y(&FONT_XS, 0, 32);
-    fb_draw_hd_text(fb, &FONT_SM, 14, ty, 380, app_title, th->accent);
-
-    time_t now_t = time(NULL);
-    struct tm *tm = localtime(&now_t);
-    char clk[16];
-    snprintf(clk, sizeof(clk), "%02d:%02d", tm ? tm->tm_hour : 12, tm ? tm->tm_min : 0);
-    int cw = hd_text_width(&FONT_XS, clk);
-    int clk_x = fb->width - cw - 12;
-    fb_draw_hd_text(fb, &FONT_XS, clk_x, sty, 48, clk, th->dim);
-    const char *eh = "HOME: EXIT";
-    int ehw = hd_text_width(&FONT_XS, eh);
-    fb_draw_hd_text(fb, &FONT_XS, clk_x - 14 - ehw, sty, ehw + 4, eh, th->dim);
-
-    fb_fill_rect_rgb(fb, 0, 448, fb->width, 32, th->status_bg);
-    fb_fill_rect_rgb(fb, 0, 448, fb->width, 1, th->border);
-    int sy = hd_center_y(&FONT_XS, 448, 32);
-    int cy = 464;
-
-    int bpct = -1, bchg = 0;
-    read_battery_status(&bpct, &bchg);
-    char bat[16];
-    if (bpct >= 0) snprintf(bat, sizeof(bat), "%d%%", bpct);
-    else snprintf(bat, sizeof(bat), "84%%");
-    int bw = hd_text_width(&FONT_XS, bat);
-    int bat_x = fb->width - bw - 10;
-    const uint8_t *bcol = (bpct < 0) ? th->accent : (bpct <= 15 && !bchg ? th->warn : th->accent);
-    fb_draw_hd_text(fb, &FONT_XS, bat_x, sy, 44, bat, bcol);
-    draw_footer_batt_icon(fb, bat_x - 22, cy, bpct >= 0 ? bpct : 84, bchg, th->dim, bcol);
-    int bat_left = bat_x - 26;
-    fb_fill_rect_rgb(fb, bat_left - 6, 456, 1, 16, th->border);
-
-    int net = net_link_state();
-    const char *wlbl = (net == 1) ? "WI-FI" : (net == 2 ? "ETH" : "OFF");
-    int ww = hd_text_width(&FONT_XS, wlbl);
-    int wlbl_x = bat_left - 14 - ww;
-    fb_draw_hd_text(fb, &FONT_XS, wlbl_x, sy, 48, wlbl, net ? th->ok : th->dim);
-    draw_footer_wifi_icon(fb, wlbl_x - 11, cy + 5, net > 0, net ? th->ok : th->dim, th->warn);
-    int wifi_left = wlbl_x - 22;
-    fb_fill_rect_rgb(fb, wifi_left - 6, 456, 1, 16, th->border);
-
-    char vlbl[16];
-    int vpct = (g_audio_vol * 100) / 15;
-    snprintf(vlbl, sizeof(vlbl), "%d%%", vpct);
-    int vw = hd_text_width(&FONT_XS, vlbl);
-    int vlbl_x = wifi_left - 14 - vw;
-    fb_draw_hd_text(fb, &FONT_XS, vlbl_x, sy, 36, vlbl, g_audio_vol > 0 ? th->text : th->dim);
-    draw_footer_vol_icon(fb, vlbl_x - 17, cy, g_audio_vol, g_audio_vol > 0 ? th->accent : th->dim, th->warn);
-
-    int hint_max = vlbl_x - 32;
-    if (hint_max > 80) fb_draw_hd_text(fb, &FONT_XS, 12, sy, hint_max, footer_hint, th->dim);
 }
 
 static void draw_ide_chrome(Framebuffer *fb, RailTab active_rail,
@@ -3189,8 +3406,8 @@ static void draw_ide_chrome(Framebuffer *fb, RailTab active_rail,
     }
 
     int st_ty = hd_center_y(&FONT_XS, 0, 44);
-    time_t now_t = time(NULL);
-    struct tm *tm = localtime(&now_t);
+    time_t now_t = time(NULL) + g_local_tz_offset_sec;
+    struct tm *tm = gmtime(&now_t);
     char clk[16];
     snprintf(clk, sizeof(clk), "%02d:%02d", tm ? tm->tm_hour : 12, tm ? tm->tm_min : 0);
     int cw = hd_text_width(&FONT_XS, clk);
@@ -3244,8 +3461,8 @@ static void push_chat_history(const char *title, const char *prompt, const char 
     for (int i = move; i > 0; i--) g_chats[i] = g_chats[i - 1];
     if (g_chat_count < MAX_CHATS) g_chat_count++;
     snprintf(g_chats[0].title, sizeof(g_chats[0].title), "%s", title);
-    time_t now_t = time(NULL);
-    struct tm *tm = localtime(&now_t);
+    time_t now_t = time(NULL) + g_local_tz_offset_sec;
+    struct tm *tm = gmtime(&now_t);
     snprintf(g_chats[0].time_lbl, sizeof(g_chats[0].time_lbl), "%02d:%02d", tm ? tm->tm_hour : 12, tm ? tm->tm_min : 0);
     snprintf(g_chats[0].prompt, sizeof(g_chats[0].prompt), "%s", prompt);
     snprintf(g_chats[0].reply, sizeof(g_chats[0].reply), "%s", reply);
@@ -3648,9 +3865,211 @@ static void play_boot_splash(Framebuffer *fb, int in_fds[MAX_EVENTS], int in_cnt
     draw_rainbow_boot_intro(fb, in_fds, in_cnt);
 }
 
-int main(void) {
+int main(int argc, char **argv) {
     srand((unsigned int)time(NULL) ^ (unsigned int)getpid());
     Framebuffer fb;
+    if (argc >= 4 && strcmp(argv[1], "--preview") == 0) {
+        memset(&fb, 0, sizeof(fb));
+        fb.fd = -1;
+        fb.width = 640;
+        fb.height = 480;
+        fb.phys_height = 480;
+        fb.bpp = 32;
+        fb.line_len = 640 * 4;
+        fb.size = (size_t)fb.line_len * 480;
+        fb.ro = 0; fb.go = 8; fb.bo = 16; fb.ao = 24;
+        fb.mem = calloc(1, fb.size);
+        if (!fb.mem) return 1;
+        if (strcmp(argv[2], "weather") == 0) {
+            weather_fetch();
+            draw_new_app_subview(&fb, SUB_WEATHER);
+        } else if (strcmp(argv[2], "clock") == 0) {
+            if (argc >= 5 && argv[4][0]) {
+                clock_set_city(argv[4]);
+            } else {
+                clock_sync_local_tz();
+            }
+            g_sw_accum = 14.82;
+            g_sw_laps[0] = 4.12;
+            g_sw_laps[1] = 8.95;
+            g_sw_lap_cnt = 2;
+            draw_new_app_subview(&fb, SUB_CLOCK);
+        } else if (strcmp(argv[2], "photos") == 0) {
+            g_photo_count = 0;
+            draw_new_app_subview(&fb, SUB_PHOTOS);
+        } else if (strcmp(argv[2], "artwall") == 0) {
+            g_art_idx = (argc >= 5) ? atoi(argv[4]) : 0;
+            draw_new_app_subview(&fb, SUB_ARTWALL);
+        } else if (strcmp(argv[2], "terminal") == 0) {
+            term_init();
+            if (argc >= 5 && strcmp(argv[4], "menu") == 0) {
+                g_term_menu = 1;
+                g_term_menu_sel = 1;
+            } else {
+                const char *tcmd = (argc >= 5) ? argv[4] : "uname -srm && pwd && ls -la /";
+                term_start_cmd(tcmd);
+                for (int w = 0; w < 100 && (g_term_pid > 0 || g_term_fd >= 0); w++) {
+                    term_poll_output();
+                    usleep(10000);
+                }
+                snprintf(g_term_cmd, sizeof(g_term_cmd), "free -m");
+            }
+            draw_new_app_subview(&fb, SUB_TERMINAL);
+            if (argc >= 6 && strcmp(argv[5], "hint") == 0) draw_app_hint_overlay(&fb);
+        } else if (strcmp(argv[2], "metronome") == 0) {
+            draw_new_app_subview(&fb, SUB_METRONOME);
+        } else if (strcmp(argv[2], "bible") == 0) {
+            bible_init();
+            g_bible_mode = 0;
+            int bk = (argc >= 5) ? atoi(argv[4]) : 0;
+            int ch = (argc >= 6) ? atoi(argv[5]) : 0;
+            int pg = (argc >= 7) ? atoi(argv[6]) : 0;
+            int thm = (argc >= 8) ? atoi(argv[7]) : 0;
+            if (bk < 0) {
+                g_bible_mode = -bk;
+                g_bible_pick_book = 18;
+                g_bible_pick_chap = 22;
+            } else {
+                g_bible_theme = (thm >= 0 && thm < 3) ? thm : 0;
+                bible_load_chapter(bk, ch);
+                if (pg >= 0 && pg < g_bible_page_cnt) g_bible_page = pg;
+            }
+            draw_new_app_subview(&fb, SUB_BIBLE);
+        } else if (strcmp(argv[2], "bible_flip") == 0) {
+            bible_init();
+            g_bible_mode = 0;
+            g_bible_theme = 0;
+            bible_load_chapter(0, 0);
+            uint32_t *pa = malloc((size_t)fb.width * (size_t)fb.height * 4);
+            uint32_t *pb = malloc((size_t)fb.width * (size_t)fb.height * 4);
+            if (pa && pb) {
+                g_bible_page = 0;
+                draw_new_app_subview(&fb, SUB_BIBLE);
+                bible_copy_fb(&fb, pa);
+                g_bible_page = 1;
+                draw_new_app_subview(&fb, SUB_BIBLE);
+                bible_copy_fb(&fb, pb);
+                int w = fb.width, h = fb.height;
+                int fold_x = 340, curl_w = 56, shad_w = 36;
+                const BibleTheme *bt = &BIBLE_THEMES[g_bible_theme];
+                for (int y = 0; y < h; y++) {
+                    uint32_t *dst = (uint32_t *)(fb.mem + (size_t)y * (size_t)fb.line_len);
+                    const uint32_t *ls = pa + (size_t)y * (size_t)w;
+                    const uint32_t *rs = pb + (size_t)y * (size_t)w;
+                    for (int x = 0; x < w; x++) {
+                        if (x >= fold_x - curl_w && x < fold_x) {
+                            float u = (float)(x - (fold_x - curl_w)) / (float)curl_w;
+                            float lit = 0.72f + 0.30f * sinf(u * 2.55f);
+                            if (u > 0.82f) lit *= 0.78f;
+                            int mx = fold_x + (fold_x - x);
+                            if (mx >= w) mx = w - 1;
+                            uint32_t gp = ls[mx];
+                            int pr = (int)((bt->paper[0] * 0.86f + ((gp >> fb.ro) & 0xFF) * 0.14f) * lit);
+                            int pg2 = (int)((bt->paper[1] * 0.86f + ((gp >> fb.go) & 0xFF) * 0.14f) * lit);
+                            int pb2 = (int)((bt->paper[2] * 0.86f + ((gp >> fb.bo) & 0xFF) * 0.14f) * lit);
+                            if (pr > 255) pr = 255;
+                            if (pg2 > 255) pg2 = 255;
+                            if (pb2 > 255) pb2 = 255;
+                            dst[x] = pack_rgb(&fb, (uint8_t)pr, (uint8_t)pg2, (uint8_t)pb2);
+                        } else if (x >= fold_x && x < fold_x + shad_w) {
+                            float d = (float)(x - fold_x) / (float)shad_w;
+                            float dark = 0.56f + 0.44f * sqrtf(d);
+                            uint32_t sp = rs[x];
+                            dst[x] = pack_rgb(&fb, (uint8_t)(((sp >> fb.ro) & 0xFF) * dark),
+                                              (uint8_t)(((sp >> fb.go) & 0xFF) * dark),
+                                              (uint8_t)(((sp >> fb.bo) & 0xFF) * dark));
+                        } else if (x < fold_x) {
+                            dst[x] = ls[x];
+                        } else {
+                            dst[x] = rs[x];
+                        }
+                    }
+                }
+            }
+            free(pa); free(pb);
+        } else if (strcmp(argv[2], "bootspark") == 0) {
+            if (argc >= 5) g_theme_idx = atoi(argv[4]) ? 1 : 0;
+            draw_rainbow_boot_frame(&fb, 48, 96);
+        } else if (strcmp(argv[2], "apps") == 0) {
+            int cur = (argc >= 5) ? atoi(argv[4]) : 5;
+            if (cur < 0 || cur >= METRO_APP_COUNT) cur = 5;
+            draw_apps_metro_grid(&fb, cur);
+        } else if (strcmp(argv[2], "video") == 0) {
+            video_scan_all();
+            if (argc >= 5 && g_video_count == 0) {
+                video_scan_dir(argv[4]);
+                video_sort();
+            }
+            draw_new_app_subview(&fb, SUB_VIDEO);
+            if (argc >= 6 && strcmp(argv[5], "hint") == 0) draw_app_hint_overlay(&fb);
+        } else if (strcmp(argv[2], "music") == 0) {
+            music_scan_all();
+            draw_new_app_subview(&fb, SUB_MUSIC);
+            if (argc >= 5 && strcmp(argv[4], "hint") == 0) draw_app_hint_overlay(&fb);
+        } else if (strcmp(argv[2], "music_viz") == 0) {
+            int fx = (argc >= 5) ? atoi(argv[4]) : 0;
+            if (fx < 0 || fx >= MUSIC_VIZ_COUNT) fx = 0;
+            mviz_init(&g_mviz);
+            for (int step = 0; step < 36; step++) {
+                mviz_synth_sample(&g_mviz, (float)step * 0.08f);
+                mviz_render_effect(&fb, &g_mviz, fx, 0.045f);
+            }
+            mviz_draw_hud(&fb, "Always With Me - Spirited Away (Piano)", "M4A", 12, 28, 84, 0, fx);
+        } else if (strcmp(argv[2], "weather_hint") == 0) {
+            weather_fetch();
+            draw_new_app_subview(&fb, SUB_WEATHER);
+            draw_app_hint_overlay(&fb);
+        } else if (strcmp(argv[2], "email_signin") == 0) {
+            g_mail_conf_loaded = 1;
+            g_mail_signed_in = 0;
+            g_mail_view = MAIL_SIGNIN;
+            g_mail_form_sel = 1;
+            snprintf(g_mail_user, sizeof(g_mail_user), "alex@gmail.com");
+            draw_new_app_subview(&fb, SUB_EMAIL);
+        } else if (strcmp(argv[2], "email_inbox") == 0) {
+            g_mail_conf_loaded = 1;
+            if (argc >= 5 && strstr(argv[4], "imap")) {
+                g_mail_provider = 5;
+                snprintf(g_mail_server, sizeof(g_mail_server), "%s", argv[4]);
+                snprintf(g_mail_user, sizeof(g_mail_user), "test@gmail.com");
+                snprintf(g_mail_pass, sizeof(g_mail_pass), "apppass");
+                mail_sync_imap();
+                if (g_mail_count > 0) mail_fetch_body(0);
+            } else {
+                g_mail_signed_in = 1;
+                g_mail_view = MAIL_INBOX;
+                snprintf(g_mail_user, sizeof(g_mail_user), "alex@gmail.com");
+                snprintf(g_mail_status, sizeof(g_mail_status), "INBOX: 2 TOTAL");
+                g_mail_count = 2;
+                g_mail[0].uid = 102; g_mail[0].unread = 1;
+                snprintf(g_mail[0].from, sizeof(g_mail[0].from), "Alice Chen");
+                snprintf(g_mail[0].subject, sizeof(g_mail[0].subject), "Flight Confirmation");
+                snprintf(g_mail[0].date, sizeof(g_mail[0].date), "Dec 24 16:05");
+                snprintf(g_mail[0].body, sizeof(g_mail[0].body), "Your flight departs tomorrow at 8:30 AM from Gate B12.");
+                g_mail[1].uid = 101; g_mail[1].unread = 0;
+                snprintf(g_mail[1].from, sizeof(g_mail[1].from), "GitHub");
+                snprintf(g_mail[1].subject, sizeof(g_mail[1].subject), "Release v2.0 published");
+                snprintf(g_mail[1].date, sizeof(g_mail[1].date), "Dec 24 15:10");
+                snprintf(g_mail[1].body, sizeof(g_mail[1].body), "PocketOS ARMv7 build passed all checks.");
+            }
+            draw_new_app_subview(&fb, SUB_EMAIL);
+        }
+        FILE *pf = fopen(argv[3], "wb");
+        if (pf) {
+            fprintf(pf, "P6\n640 480\n255\n");
+            for (int y = 0; y < 480; y++) {
+                const uint32_t *row = (const uint32_t *)(fb.mem + (size_t)y * (size_t)fb.line_len);
+                for (int x = 0; x < 640; x++) {
+                    uint32_t p = row[x];
+                    uint8_t rgb[3] = { (uint8_t)(p & 0xFF), (uint8_t)((p >> 8) & 0xFF), (uint8_t)((p >> 16) & 0xFF) };
+                    fwrite(rgb, 1, 3, pf);
+                }
+            }
+            fclose(pf);
+        }
+        free(fb.mem);
+        return 0;
+    }
     fb_init(&fb);
     write_sysfs("/sys/class/leds/lcd-backlight/brightness", "180");
     set_system_vol(g_audio_vol);
@@ -3661,6 +4080,7 @@ int main(void) {
 
     scan_models();
     scan_files();
+    clock_load_saved_loc();
     start_prompt_gen();
     gol_clear();
     gol_spawn_gun(2, 2);
@@ -3685,27 +4105,28 @@ int main(void) {
         if (sub == SUB_AI_OSK && g_sgen_fd >= 0) {
             if (poll_osk_llm_sug()) need_redraw = 1;
         }
+        if (sub == SUB_TERMINAL && (g_term_fd >= 0 || g_term_pid > 0)) {
+            if (term_poll_output()) need_redraw = 1;
+        }
         if (sub == SUB_INPUT_TEST || sub == SUB_BT || (sub == SUB_GOL && g_gol_running) ||
-            sub == SUB_CLOCK || sub == SUB_METRONOME || sub == SUB_ARTWALL || (sub == SUB_PHOTOS && g_photo_slide)) {
+            sub == SUB_CLOCK || sub == SUB_METRONOME || (sub == SUB_PHOTOS && g_photo_slide)) {
             need_redraw = 1;
         }
-        if (sub == SUB_METRONOME && g_met_running) {
-            struct timeval mt;
-            gettimeofday(&mt, NULL);
-            double dt = (double)(mt.tv_sec - g_met_last.tv_sec) + (double)(mt.tv_usec - g_met_last.tv_usec) * 1e-6;
-            if (dt >= 60.0 / (double)g_met_bpm) {
-                g_met_last = mt;
-                g_met_beat = (g_met_beat + 1) % MET_SIGS[g_met_sig_idx];
+        if (sub == SUB_ARTWALL && g_art_slide) {
+            struct timeval at;
+            gettimeofday(&at, NULL);
+            if (at.tv_sec - g_art_tick.tv_sec >= 8) {
+                g_art_tick = at;
+                g_art_idx = (g_art_idx + 1) % ART_MASTERPIECE_COUNT;
                 need_redraw = 1;
             }
         }
-        if (sub == SUB_PHOTOS && g_photo_slide) {
+        if (sub == SUB_PHOTOS && g_photo_slide && g_photo_count > 0) {
             struct timeval pt;
             gettimeofday(&pt, NULL);
             if (pt.tv_sec - g_photo_tick.tv_sec >= 5) {
                 g_photo_tick = pt;
-                int pcnt = g_photo_count > 0 ? g_photo_count : 5;
-                g_photo_idx = (g_photo_idx + 1) % pcnt;
+                g_photo_idx = (g_photo_idx + 1) % g_photo_count;
                 need_redraw = 1;
             }
         }
@@ -3720,17 +4141,34 @@ int main(void) {
                                     (g_osk_mode == OSK_CHATGPT_KEY) ? "CHATGPT API KEY" :
                                     (g_osk_mode == OSK_YT_SEARCH) ? "YOUTUBE SEARCH" :
                                     (g_osk_mode == OSK_WEATHER_CITY) ? "WEATHER CITY" :
+                                    (g_osk_mode == OSK_MAIL_EMAIL) ? "EMAIL ADDRESS" :
+                                    (g_osk_mode == OSK_MAIL_PASS) ? "EMAIL PASSWORD" :
+                                    (g_osk_mode == OSK_MAIL_SERVER) ? "IMAP SERVER" :
+                                    (g_osk_mode == OSK_TERM) ? "TERMINAL COMMAND" :
+                                    (g_osk_mode == OSK_CLOCK_CITY) ? "WORLD CLOCK CITY" :
                                     (g_osk_mode == OSK_WIFI_PASS) ? "WI-FI PASSWORD" : "AI AGENTS PROMPT";
-            draw_app_chrome(&fb, osk_title, "D-Pad: Key   A: Type/Word   B: Del   X: Space   Start: Send");
+            int is_secret = (g_osk_mode == OSK_MAIL_PASS || g_osk_mode == OSK_WIFI_PASS) && !g_osk_show_secret;
+            draw_app_chrome(&fb, osk_title, "D-Pad: Key   A: Type   B: Del   Y: abc/ABC/!@#   X: Space   L2: Show/Hide   Start: Done");
             int mx = 18, mw = fb.width - 36;
-            fb_fill_rect_rgb(&fb, mx, 42, mw, 74, th->card);
-            fb_draw_rrect(&fb, mx, 42, mw, 74, 0, th->accent);
-            const char *sstat = (g_sgen_fd >= 0) ? "AI PREDICTING..." : (g_osk_llm_cnt > 0 ? "AI NEXT-WORD" : "SMART PREDICT");
+            fb_fill_rect_rgb(&fb, mx, 14, mw, 78, th->card);
+            fb_draw_rrect(&fb, mx, 14, mw, 78, 0, th->accent);
+            fb_draw_hd_text(&fb, &FONT_XS, mx + 12, 22, 220, osk_title, th->accent);
+            char sstat[48];
+            snprintf(sstat, sizeof(sstat), "Y: %s   |   START: DONE", OSK_LAYER_NAMES[g_osk_layer]);
             int ssw = hd_text_width(&FONT_XS, sstat);
-            fb_draw_hd_text(&fb, &FONT_XS, mx + mw - ssw - 12, 48, ssw + 4, sstat, g_osk_llm_cnt > 0 ? th->accent : th->dim);
-            char pdisp[144];
-            snprintf(pdisp, sizeof(pdisp), "> %s_", g_custom_prompt);
-            fb_draw_hd_wrapped(&fb, &FONT_MD, mx + 12, 66, mw - 24, 112, pdisp, th->text, 0);
+            fb_draw_hd_text(&fb, &FONT_XS, mx + mw - ssw - 12, 22, ssw + 4, sstat, th->accent);
+            char pdisp[160];
+            if (is_secret) {
+                char stars[128];
+                size_t sl = strlen(g_custom_prompt);
+                if (sl > 120) sl = 120;
+                memset(stars, '*', sl);
+                stars[sl] = '\0';
+                snprintf(pdisp, sizeof(pdisp), "> %s_", stars);
+            } else {
+                snprintf(pdisp, sizeof(pdisp), "> %s_", g_custom_prompt);
+            }
+            fb_draw_hd_wrapped(&fb, &FONT_MD, mx + 12, 42, mw - 24, 88, pdisp, th->text, 0);
 
             const char *sugs[3];
             get_osk_suggestions(g_custom_prompt, sugs);
@@ -3739,18 +4177,18 @@ int main(void) {
             for (int i = 0; i < 3; i++) {
                 int sx = mx + i * (sw + sgap);
                 int sel = (g_osk_r == -1 && g_osk_sug_idx == i);
-                fb_fill_rect_rgb(&fb, sx, 124, sw, 36, sel ? th->accent : th->card);
-                fb_draw_rrect(&fb, sx, 124, sw, 36, 0, sel ? th->accent : th->border);
+                fb_fill_rect_rgb(&fb, sx, 102, sw, 38, sel ? th->accent : th->card);
+                fb_draw_rrect(&fb, sx, 102, sw, 38, 0, sel ? th->accent : th->border);
                 int tw = hd_text_width(&FONT_SM, sugs[i]);
-                fb_draw_hd_text(&fb, &FONT_SM, sx + (sw - tw) / 2, hd_center_y(&FONT_SM, 124, 36), sw - 12, sugs[i], sel ? th->bg : th->accent2);
+                fb_draw_hd_text(&fb, &FONT_SM, sx + (sw - tw) / 2, hd_center_y(&FONT_SM, 102, 38), sw - 12, sugs[i], sel ? th->bg : th->accent2);
             }
 
-            int kw = 60, kh = 66, ox = mx + 2, oy = 170;
+            int kw = 60, kh = 78, ox = mx + 2, oy = 152;
             for (int r = 0; r < 4; r++) {
                 for (int c = 0; c < 10; c++) {
                     int kx = ox + c * kw;
                     int ky = oy + r * kh;
-                    char s[2] = { OSK_ROWS[r][c], '\0' };
+                    char s[2] = { OSK_LAYERS[g_osk_layer][r][c], '\0' };
                     int tw = hd_text_width(&FONT_MD, s);
                     int sel = (r == g_osk_r && c == g_osk_c);
                     fb_fill_rect_rgb(&fb, kx, ky, kw - 6, kh - 6, sel ? th->accent : th->card);
@@ -3759,8 +4197,8 @@ int main(void) {
                 }
             }
         } else if (sub == SUB_GOL) {
-            draw_app_chrome(&fb, "GAME OF LIFE", "Start: Play/Pause   A: Cell   R1: Gun   B/HOME: Exit");
-            int cell = 13, ox = (fb.width - GOL_W * cell) / 2, oy = 52;
+            draw_app_chrome(&fb, "GAME OF LIFE", "Start: Play/Pause   A: Cell   B: Stop   X: Step   Y: Random   L1: Glider   R1: Gun   L2: Clear   HOME: Exit");
+            int cell = 14, ox = (fb.width - GOL_W * cell) / 2, oy = (fb.height - GOL_H * cell) / 2;
             fb_fill_rect_rgb(&fb, ox - 6, oy - 6, GOL_W * cell + 12, GOL_H * cell + 12, th->card);
             fb_draw_rrect(&fb, ox - 6, oy - 6, GOL_W * cell + 12, GOL_H * cell + 12, 0, th->border);
             for (int y = 0; y < GOL_H; y++) {
@@ -3771,111 +4209,111 @@ int main(void) {
             }
             fb_draw_rrect(&fb, ox + g_gol_cx * cell, oy + g_gol_cy * cell, cell + 1, cell + 1, 0, th->warn);
         } else if (sub == SUB_INPUT_TEST) {
-            draw_app_chrome(&fb, "INPUT TESTER", "Press any button to test   |   HOME: Exit");
+            draw_app_chrome(&fb, "INPUT TESTER", "Press any button to test   HOME: Exit");
             int mx = 24, mw = fb.width - 48;
-            fb_fill_rect_rgb(&fb, mx, 54, mw, 176, th->card);
-            fb_draw_rrect(&fb, mx, 54, mw, 176, 0, th->accent);
-            fb_draw_hd_text(&fb, &FONT_SM, mx + 22, 68, 240, "LAST HARDWARE EVENT", th->dim);
+            fb_fill_rect_rgb(&fb, mx, 34, mw, 196, th->card);
+            fb_draw_rrect(&fb, mx, 34, mw, 196, 0, th->accent);
+            fb_draw_hd_text(&fb, &FONT_SM, mx + 22, 52, 240, "LAST HARDWARE EVENT", th->dim);
             char buf[64];
             snprintf(buf, sizeof(buf), "Button:  %s", g_last_btn_name);
-            fb_draw_hd_text(&fb, &FONT_LG, mx + 22, 102, mw - 44, buf, th->accent);
+            fb_draw_hd_text(&fb, &FONT_LG, mx + 22, 88, mw - 44, buf, th->accent);
             snprintf(buf, sizeof(buf), "GPIO / Code:  %u", g_last_raw_code);
-            fb_draw_hd_text(&fb, &FONT_MD, mx + 22, 148, mw - 44, buf, th->text);
-            fb_draw_hd_text(&fb, &FONT_SM, mx + 22, 190, mw - 44, "Press HOME to exit Input Tester", th->ok);
+            fb_draw_hd_text(&fb, &FONT_MD, mx + 22, 138, mw - 44, buf, th->text);
+            fb_draw_hd_text(&fb, &FONT_SM, mx + 22, 184, mw - 44, "Press HOME to exit Input Tester", th->ok);
 
-            fb_fill_rect_rgb(&fb, mx, 246, mw, 184, th->panel);
-            fb_draw_rrect(&fb, mx, 246, mw, 184, 0, th->border);
-            fb_draw_hd_text(&fb, &FONT_SM, mx + 22, 262, 240, "SUPPORTED INPUTS", th->dim);
-            fb_draw_hd_text(&fb, &FONT_MD, mx + 22, 294, mw - 44, "D-Pad, Left Analog, Right Slider", th->text);
-            fb_draw_hd_text(&fb, &FONT_MD, mx + 22, 326, mw - 44, "A  B  X  Y   |   L1  R1  L2  R2", th->text);
-            fb_draw_hd_text(&fb, &FONT_MD, mx + 22, 358, mw - 44, "START  SELECT  VOL+  VOL-  POWER", th->text);
-            fb_draw_hd_text(&fb, &FONT_SM, mx + 22, 396, mw - 44, "Native /dev/retroid_input + mtk-kpd", th->dim);
+            fb_fill_rect_rgb(&fb, mx, 248, mw, 196, th->panel);
+            fb_draw_rrect(&fb, mx, 248, mw, 196, 0, th->border);
+            fb_draw_hd_text(&fb, &FONT_SM, mx + 22, 266, 240, "SUPPORTED INPUTS", th->dim);
+            fb_draw_hd_text(&fb, &FONT_MD, mx + 22, 300, mw - 44, "D-Pad, Left Analog, Right Slider", th->text);
+            fb_draw_hd_text(&fb, &FONT_MD, mx + 22, 334, mw - 44, "A  B  X  Y   |   L1  R1  L2  R2", th->text);
+            fb_draw_hd_text(&fb, &FONT_MD, mx + 22, 368, mw - 44, "START  SELECT  VOL+  VOL-  POWER", th->text);
+            fb_draw_hd_text(&fb, &FONT_SM, mx + 22, 408, mw - 44, "Native /dev/retroid_input + mtk-kpd", th->dim);
         } else if (sub == SUB_WIFI) {
-            draw_app_chrome(&fb, "WI-FI NETWORK", "U/D: Network   A: Connect   Y: Rescan   B/HOME: Exit");
+            draw_app_chrome(&fb, "WI-FI NETWORK", "U/D: Network   A: Connect   Y: Rescan   B: Back");
             int mx = 16, mw = fb.width - 32;
-            fb_fill_rrect(&fb, mx, 50, mw, 52, 10, th->card);
-            fb_draw_rrect(&fb, mx, 50, mw, 52, 10, strncmp(g_wifi_status, "ONLINE", 6) == 0 ? th->ok : th->border);
-            fb_draw_hd_text(&fb, &FONT_XS, mx + 14, 57, 160, "NETWORK STATUS", th->dim);
-            fb_draw_hd_text(&fb, &FONT_MD, mx + 14, 73, mw - 28, g_wifi_status,
+            fb_fill_rrect(&fb, mx, 14, mw, 56, 10, th->card);
+            fb_draw_rrect(&fb, mx, 14, mw, 56, 10, strncmp(g_wifi_status, "ONLINE", 6) == 0 ? th->ok : th->border);
+            fb_draw_hd_text(&fb, &FONT_XS, mx + 14, 22, 160, "NETWORK STATUS", th->dim);
+            fb_draw_hd_text(&fb, &FONT_MD, mx + 14, 40, mw - 28, g_wifi_status,
                             strncmp(g_wifi_status, "ONLINE", 6) == 0 ? th->ok : th->warn);
 
-            fb_fill_rrect(&fb, mx, 112, mw, 336, 10, th->panel);
-            fb_draw_rrect(&fb, mx, 112, mw, 336, 10, th->border);
-            fb_draw_hd_text(&fb, &FONT_XS, mx + 14, 122, 300, "AVAILABLE NETWORKS  (Y: Rescan  |  A: Connect)", th->dim);
+            fb_fill_rrect(&fb, mx, 80, mw, 386, 10, th->panel);
+            fb_draw_rrect(&fb, mx, 80, mw, 386, 10, th->border);
+            fb_draw_hd_text(&fb, &FONT_XS, mx + 14, 92, 300, "AVAILABLE NETWORKS", th->dim);
             if (g_ssid_count == 0) {
-                fb_draw_hd_text(&fb, &FONT_MD, mx + 14, 158, mw - 28, "No Wi-Fi networks found. Press Y to scan.", th->dim);
+                fb_draw_hd_text(&fb, &FONT_MD, mx + 14, 130, mw - 28, "No Wi-Fi networks found. Press Y to scan.", th->dim);
             } else {
-                for (int i = 0; i < g_ssid_count && i < 7; i++) {
-                    int y = 144 + i * 42;
+                for (int i = 0; i < g_ssid_count && i < 8; i++) {
+                    int y = 114 + i * 43;
                     int sel = (i == g_ssid_cursor);
-                    fb_fill_rrect(&fb, mx + 12, y, mw - 24, 34, 8, sel ? th->card_hi : th->card);
-                    fb_draw_rrect(&fb, mx + 12, y, mw - 24, 34, 8, sel ? th->accent : th->border);
+                    fb_fill_rrect(&fb, mx + 12, y, mw - 24, 36, 8, sel ? th->card_hi : th->card);
+                    fb_draw_rrect(&fb, mx + 12, y, mw - 24, 36, 8, sel ? th->accent : th->border);
                     fb_draw_hd_text(&fb, &FONT_SM, mx + 24, y + 10, mw - 50, g_ssids[i], sel ? th->text : th->dim);
                 }
             }
         } else if (sub == SUB_BT) {
             bt_refresh_state();
-            draw_app_chrome(&fb, "BLUETOOTH", "U/D: Select   A: Connect   Y: Scan   X: Disconnect   B/HOME: Back");
+            draw_app_chrome(&fb, "BLUETOOTH", "U/D: Select   A: Connect   Y: Scan   X: Disconnect   B: Back");
             int mx = 16, mw = fb.width - 32;
-            fb_fill_rrect(&fb, mx, 50, mw, 52, 10, th->card);
-            fb_draw_rrect(&fb, mx, 50, mw, 52, 10, th->border);
+            fb_fill_rrect(&fb, mx, 14, mw, 56, 10, th->card);
+            fb_draw_rrect(&fb, mx, 14, mw, 56, 10, th->border);
             char stline[96];
             snprintf(stline, sizeof(stline), "Bluetooth: %s", g_bt_state);
             const uint8_t *scol = (strcmp(g_bt_state, "CONNECTED") == 0) ? th->ok
                                 : (strcmp(g_bt_state, "SCANNING") == 0 || strcmp(g_bt_state, "CONNECTING") == 0) ? th->accent2
                                 : th->text;
-            fb_draw_hd_text(&fb, &FONT_MD, mx + 14, 57, mw - 28, stline, scol);
-            fb_draw_hd_text(&fb, &FONT_XS, mx + 14, 80, mw - 28, g_bt_detail, th->dim);
+            fb_draw_hd_text(&fb, &FONT_MD, mx + 14, 22, mw - 28, stline, scol);
+            fb_draw_hd_text(&fb, &FONT_XS, mx + 14, 46, mw - 28, g_bt_detail, th->dim);
 
-            fb_fill_rrect(&fb, mx, 112, mw, 336, 10, th->panel);
-            fb_draw_rrect(&fb, mx, 112, mw, 336, 10, th->border);
+            fb_fill_rrect(&fb, mx, 80, mw, 386, 10, th->panel);
+            fb_draw_rrect(&fb, mx, 80, mw, 386, 10, th->border);
             if (g_bt_count == 0) {
                 const char *empty = (strcmp(g_bt_state, "SCANNING") == 0)
                     ? "Scanning for nearby Bluetooth controllers and headphones..."
                     : "No devices found. Put your controller or AirPods in pairing mode and press Y to scan.";
-                fb_draw_hd_wrapped(&fb, &FONT_SM, mx + 18, 134, mw - 36, 220, empty, th->dim, 0);
+                fb_draw_hd_wrapped(&fb, &FONT_SM, mx + 18, 106, mw - 36, 220, empty, th->dim, 0);
             } else {
-                int vis = 7;
+                int vis = 8;
                 int start = (g_bt_cursor >= vis) ? (g_bt_cursor - vis + 1) : 0;
                 for (int i = 0; i < vis && (start + i) < g_bt_count; i++) {
                     int idx = start + i;
-                    int ry = 122 + i * 45;
+                    int ry = 92 + i * 46;
                     int sel = (idx == g_bt_cursor);
-                    fb_fill_rrect(&fb, mx + 10, ry, mw - 20, 39, 8, sel ? th->card_hi : th->card);
-                    fb_draw_rrect(&fb, mx + 10, ry, mw - 20, 39, 8, sel ? th->accent : th->border);
+                    fb_fill_rrect(&fb, mx + 10, ry, mw - 20, 40, 8, sel ? th->card_hi : th->card);
+                    fb_draw_rrect(&fb, mx + 10, ry, mw - 20, 40, 8, sel ? th->accent : th->border);
                     fb_draw_hd_text(&fb, &FONT_SM, mx + 22, ry + 5, mw - 140, g_bt_devs[idx].name, sel ? th->text : th->dim);
-                    fb_draw_hd_text(&fb, &FONT_XS, mx + 22, ry + 22, mw - 140, g_bt_devs[idx].addr, th->dim);
-                    fb_fill_rrect(&fb, mx + mw - 96, ry + 9, 76, 21, 6, th->bg);
+                    fb_draw_hd_text(&fb, &FONT_XS, mx + 22, ry + 23, mw - 140, g_bt_devs[idx].addr, th->dim);
+                    fb_fill_rrect(&fb, mx + mw - 96, ry + 9, 76, 22, 6, th->bg);
                     fb_draw_hd_text(&fb, &FONT_XS, mx + mw - 86, ry + 13, 62, g_bt_devs[idx].type,
                                     strcmp(g_bt_devs[idx].type, "AUDIO") == 0 ? th->ok : th->accent2);
                 }
             }
         } else if (sub == SUB_YOUTUBE) {
-            draw_app_chrome(&fb, "YOUTUBE", "A: Play   X: Search   L2/R2: Topic   Y: Reload   B/HOME: Exit");
+            draw_app_chrome(&fb, "YOUTUBE", "U/D: Video   A: Play   X: Search   L2/R2: Topic   Y: Reload   HOME: Exit");
             int mx = 14, mw = fb.width - 28;
-            fb_fill_rrect(&fb, mx, 48, mw, 38, 10, th->card);
-            fb_draw_rrect(&fb, mx, 48, mw, 38, 10, th->accent);
+            fb_fill_rrect(&fb, mx, 12, mw, 38, 10, th->card);
+            fb_draw_rrect(&fb, mx, 12, mw, 38, 10, th->accent);
             char hdr[128];
             snprintf(hdr, sizeof(hdr), "%s", g_yt_query);
-            fb_blit_rgba(&fb, mx + 12, 57, YT_LOGO_28_W, YT_LOGO_28_H, YT_LOGO_28_RGBA);
-            fb_draw_hd_text(&fb, &FONT_SM, mx + 48, 59, mw - 230, hdr, th->text);
-            fb_draw_hd_text(&fb, &FONT_XS, mx + mw - 178, 61, 76, g_yt_status, th->dim);
-            fb_fill_rrect(&fb, mx + mw - 96, 54, 88, 26, 7, th->accent);
-            fb_draw_hd_text(&fb, &FONT_XS, mx + mw - 84, 61, 70, "X: Search", th->bg);
+            fb_blit_rgba(&fb, mx + 12, 21, YT_LOGO_28_W, YT_LOGO_28_H, YT_LOGO_28_RGBA);
+            fb_draw_hd_text(&fb, &FONT_SM, mx + 48, 23, mw - 230, hdr, th->text);
+            fb_draw_hd_text(&fb, &FONT_XS, mx + mw - 178, 25, 76, g_yt_status, th->dim);
+            fb_fill_rrect(&fb, mx + mw - 96, 18, 88, 26, 7, th->accent);
+            fb_draw_hd_text(&fb, &FONT_XS, mx + mw - 84, 25, 70, "X: Search", th->bg);
 
             int lw = 250;
-            fb_fill_rrect(&fb, mx, 96, lw, 352, 10, th->panel);
-            fb_draw_rrect(&fb, mx, 96, lw, 352, 10, th->border);
+            fb_fill_rrect(&fb, mx, 60, lw, 406, 10, th->panel);
+            fb_draw_rrect(&fb, mx, 60, lw, 406, 10, th->border);
             if (g_yt_count == 0) {
-                fb_draw_hd_wrapped(&fb, &FONT_SM, mx + 12, 114, lw - 24, 430, g_yt_status, th->warn, 0);
+                fb_draw_hd_wrapped(&fb, &FONT_SM, mx + 12, 78, lw - 24, 450, g_yt_status, th->warn, 0);
             } else {
-                int start = (g_yt_cursor >= 7) ? (g_yt_cursor - 6) : 0;
-                for (int i = 0; i < 7 && (start + i) < g_yt_count; i++) {
+                int start = (g_yt_cursor >= 8) ? (g_yt_cursor - 7) : 0;
+                for (int i = 0; i < 8 && (start + i) < g_yt_count; i++) {
                     int idx = start + i;
-                    int y = 104 + i * 48;
+                    int y = 68 + i * 49;
                     int sel = (idx == g_yt_cursor);
-                    fb_fill_rrect(&fb, mx + 8, y, lw - 16, 42, 8, sel ? th->card_hi : th->card);
-                    fb_draw_rrect(&fb, mx + 8, y, lw - 16, 42, 8, sel ? th->accent : th->border);
+                    fb_fill_rrect(&fb, mx + 8, y, lw - 16, 43, 8, sel ? th->card_hi : th->card);
+                    fb_draw_rrect(&fb, mx + 8, y, lw - 16, 43, 8, sel ? th->accent : th->border);
                     fb_draw_hd_text(&fb, &FONT_SM, mx + 16, y + 6, lw - 32, g_yt[idx].title, sel ? th->text : th->dim);
                     char meta[64];
                     snprintf(meta, sizeof(meta), "%s  |  %s", g_yt[idx].duration, g_yt[idx].channel);
@@ -3885,12 +4323,12 @@ int main(void) {
 
             int rx = mx + lw + 10;
             int rw = mw - lw - 10;
-            fb_fill_rrect(&fb, rx, 96, rw, 352, 10, th->card);
-            fb_draw_rrect(&fb, rx, 96, rw, 352, 10, th->border);
+            fb_fill_rrect(&fb, rx, 60, rw, 406, 10, th->card);
+            fb_draw_rrect(&fb, rx, 60, rw, 406, 10, th->border);
             if (g_yt_count > 0) {
                 YtVideo *v = &g_yt[g_yt_cursor];
                 int tx = rx + (rw - YT_THUMB_W) / 2;
-                int ty = 106;
+                int ty = 72;
                 fb_fill_rrect(&fb, tx - 2, ty - 2, YT_THUMB_W + 4, YT_THUMB_H + 4, 8, th->bg);
                 if (g_yt_thumb_ready && strcmp(g_yt_thumb_id, v->id) == 0) {
                     fb_blit_rgba(&fb, tx, ty, YT_THUMB_W, YT_THUMB_H, g_yt_thumb_rgba);
@@ -3899,18 +4337,17 @@ int main(void) {
                     fb_blit_rgba(&fb, rx + (rw - YT_LOGO_64_W) / 2, ty + 54, YT_LOGO_64_W, YT_LOGO_64_H, YT_LOGO_64_RGBA);
                 }
                 fb_draw_rrect(&fb, tx - 2, ty - 2, YT_THUMB_W + 4, YT_THUMB_H + 4, 8, th->border);
-                fb_draw_hd_wrapped(&fb, &FONT_MD, rx + 14, 270, rw - 28, 336, v->title, th->text, 0);
+                fb_draw_hd_wrapped(&fb, &FONT_MD, rx + 14, 240, rw - 28, 326, v->title, th->text, 0);
                 char line[128];
                 snprintf(line, sizeof(line), "Channel:   %s", v->channel);
-                fb_draw_hd_text(&fb, &FONT_SM, rx + 14, 344, rw - 28, line, th->accent2);
+                fb_draw_hd_text(&fb, &FONT_SM, rx + 14, 336, rw - 28, line, th->accent2);
                 snprintf(line, sizeof(line), "Duration:  %s   |   %s", v->duration, v->views);
-                fb_draw_hd_text(&fb, &FONT_SM, rx + 14, 368, rw - 28, line, th->ok);
+                fb_draw_hd_text(&fb, &FONT_SM, rx + 14, 364, rw - 28, line, th->ok);
                 snprintf(line, sizeof(line), "https://youtu.be/%s", v->id);
                 fb_draw_hd_text(&fb, &FONT_XS, rx + 14, 394, rw - 28, line, th->dim);
-                fb_draw_hd_text(&fb, &FONT_XS, rx + 14, 420, rw - 28, "A: Play   |   L1/R1: Seek   |   L2/R2: Prev/Next", th->accent2);
             } else {
-                fb_draw_hd_text(&fb, &FONT_MD, rx + 18, 130, rw - 36, "YouTube Browser", th->accent);
-                fb_draw_hd_wrapped(&fb, &FONT_SM, rx + 18, 166, rw - 36, 360, "Connect to Wi-Fi in System -> Wi-Fi (or use QEMU Ethernet), then press Y to load videos or X to search.", th->dim, 0);
+                fb_draw_hd_text(&fb, &FONT_MD, rx + 18, 96, rw - 36, "YouTube Browser", th->accent);
+                fb_draw_hd_wrapped(&fb, &FONT_SM, rx + 18, 134, rw - 36, 360, "Connect to Wi-Fi in System -> Wi-Fi (or use QEMU Ethernet), then press Y to load videos or X to search.", th->dim, 0);
             }
         } else if (sub == SUB_GOOGLE) {
             int mx = 14, mw = fb.width - 28;
@@ -3919,146 +4356,146 @@ int main(void) {
 
             if (g_goog_view == GOOG_HOME) {
                 draw_app_chrome(&fb, "GOOGLE", "A/X: Search   U/D: Discover   L/R: Topic   Y: Refresh   HOME: Exit");
-                fb_blit_rgba(&fb, mx + (mw - GOOGLE_WORDMARK_W) / 2, 50, GOOGLE_WORDMARK_W, GOOGLE_WORDMARK_H, GOOGLE_WORDMARK_RGBA);
+                fb_blit_rgba(&fb, mx + (mw - GOOGLE_WORDMARK_W) / 2, 14, GOOGLE_WORDMARK_W, GOOGLE_WORDMARK_H, GOOGLE_WORDMARK_RGBA);
 
                 int bar_sel = (g_goog_feed_sel < 0);
-                fb_fill_rrect(&fb, mx + 24, 106, mw - 48, 38, 19, bar_sel ? th->card_hi : th->card);
-                fb_draw_rrect(&fb, mx + 24, 106, mw - 48, 38, 19, bar_sel ? gblue : th->border);
-                fb_blit_rgba(&fb, mx + 34, 111, GOOGLE_LOGO_28_W, GOOGLE_LOGO_28_H, GOOGLE_LOGO_28_RGBA);
-                fb_draw_hd_text(&fb, &FONT_SM, mx + 72, 117, mw - 180,
+                fb_fill_rrect(&fb, mx + 24, 72, mw - 48, 38, 19, bar_sel ? th->card_hi : th->card);
+                fb_draw_rrect(&fb, mx + 24, 72, mw - 48, 38, 19, bar_sel ? gblue : th->border);
+                fb_blit_rgba(&fb, mx + 34, 77, GOOGLE_LOGO_28_W, GOOGLE_LOGO_28_H, GOOGLE_LOGO_28_RGBA);
+                fb_draw_hd_text(&fb, &FONT_SM, mx + 72, 83, mw - 180,
                                 g_goog_query[0] ? g_goog_query : "Search Google or type a URL...",
                                 bar_sel ? th->text : th->dim);
-                fb_draw_hd_text(&fb, &FONT_XS, mx + mw - 102, 119, 72, "A / X: Type", gblue);
+                fb_draw_hd_text(&fb, &FONT_XS, mx + mw - 102, 85, 72, "A / X: Type", gblue);
 
                 int chip_x = mx;
                 for (int i = 0; i < 5; i++) {
                     int cw = 108;
                     int active = (i == g_goog_topic_idx);
-                    fb_fill_rrect(&fb, chip_x, 154, cw, 26, 13, active ? gblue : th->card);
-                    fb_draw_rrect(&fb, chip_x, 154, cw, 26, 13, active ? gblue : th->border);
+                    fb_fill_rrect(&fb, chip_x, 120, cw, 26, 13, active ? gblue : th->card);
+                    fb_draw_rrect(&fb, chip_x, 120, cw, 26, 13, active ? gblue : th->border);
                     int tw = hd_text_width(&FONT_XS, GOOG_TOPICS[i]);
-                    fb_draw_hd_text(&fb, &FONT_XS, chip_x + (cw - tw) / 2, 161, cw - 8, GOOG_TOPICS[i], active ? th->bg : th->dim);
+                    fb_draw_hd_text(&fb, &FONT_XS, chip_x + (cw - tw) / 2, 127, cw - 8, GOOG_TOPICS[i], active ? th->bg : th->dim);
                     chip_x += cw + 8;
                 }
 
                 if (g_goog_feed_cnt > 0) {
-                    int vis = 3;
+                    int vis = 4;
                     int start = (g_goog_feed_sel >= vis) ? (g_goog_feed_sel - vis + 1) : 0;
                     for (int i = 0; i < vis && (start + i) < g_goog_feed_cnt; i++) {
                         int idx = start + i;
-                        int cy = 190 + i * 86;
+                        int cy = 158 + i * 78;
                         int sel = (idx == g_goog_feed_sel);
-                        fb_fill_rrect(&fb, mx, cy, mw, 80, 10, sel ? th->card_hi : th->card);
-                        fb_draw_rrect(&fb, mx, cy, mw, 80, 10, sel ? gblue : th->border);
-                        if (sel) fb_fill_rrect(&fb, mx, cy + 10, 4, 60, 2, gblue);
-                        fb_draw_hd_text(&fb, &FONT_XS, mx + 14, cy + 8, mw - 140, g_goog_feed[idx].source, ggreen);
+                        fb_fill_rrect(&fb, mx, cy, mw, 72, 10, sel ? th->card_hi : th->card);
+                        fb_draw_rrect(&fb, mx, cy, mw, 72, 10, sel ? gblue : th->border);
+                        if (sel) fb_fill_rrect(&fb, mx, cy + 10, 4, 52, 2, gblue);
+                        fb_draw_hd_text(&fb, &FONT_XS, mx + 14, cy + 7, mw - 140, g_goog_feed[idx].source, ggreen);
                         if (g_goog_feed[idx].date[0]) {
                             int dw = hd_text_width(&FONT_XS, g_goog_feed[idx].date);
-                            fb_draw_hd_text(&fb, &FONT_XS, mx + mw - dw - 14, cy + 8, dw + 4, g_goog_feed[idx].date, th->dim);
+                            fb_draw_hd_text(&fb, &FONT_XS, mx + mw - dw - 14, cy + 7, dw + 4, g_goog_feed[idx].date, th->dim);
                         }
-                        fb_draw_hd_wrapped(&fb, &FONT_SM, mx + 14, cy + 28, mw - 28, cy + 74, g_goog_feed[idx].title, sel ? th->text : th->dim, 0);
+                        fb_draw_hd_wrapped(&fb, &FONT_SM, mx + 14, cy + 25, mw - 28, cy + 66, g_goog_feed[idx].title, sel ? th->text : th->dim, 0);
                     }
                 } else {
-                    fb_fill_rrect(&fb, mx, 194, mw, 120, 10, th->card);
-                    fb_draw_rrect(&fb, mx, 194, mw, 120, 10, th->border);
-                    fb_draw_hd_text(&fb, &FONT_MD, mx + 18, 214, mw - 36, "Google Discover", th->text);
-                    fb_draw_hd_wrapped(&fb, &FONT_SM, mx + 18, 246, mw - 36, 304,
+                    fb_fill_rrect(&fb, mx, 162, mw, 132, 10, th->card);
+                    fb_draw_rrect(&fb, mx, 162, mw, 132, 10, th->border);
+                    fb_draw_hd_text(&fb, &FONT_MD, mx + 18, 184, mw - 36, "Google Discover", th->text);
+                    fb_draw_hd_wrapped(&fb, &FONT_SM, mx + 18, 218, mw - 36, 280,
                                        "Connect to Wi-Fi in System -> Wi-Fi, then press Y to load live Discover stories or X to search.", th->dim, 0);
                 }
             } else if (g_goog_view == GOOG_RESULTS) {
-                draw_app_chrome(&fb, "GOOGLE RESULTS", "U/D: Select   A: Open   B: Home   X: Search   L2/R2: Filter");
-                fb_fill_rrect(&fb, mx, 48, mw, 34, 17, th->card);
-                fb_draw_rrect(&fb, mx, 48, mw, 34, 17, gblue);
-                fb_blit_rgba(&fb, mx + 6, 51, GOOGLE_LOGO_28_W, GOOGLE_LOGO_28_H, GOOGLE_LOGO_28_RGBA);
-                fb_draw_hd_text(&fb, &FONT_SM, mx + 42, 57, mw - 130, g_goog_query, th->text);
-                fb_draw_hd_text(&fb, &FONT_XS, mx + mw - 78, 59, 68, "X: Edit", gblue);
+                draw_app_chrome(&fb, "GOOGLE RESULTS", "U/D: Select   A: Open   B: Home   X: Search   L2/R2: Filter   HOME: Exit");
+                fb_fill_rrect(&fb, mx, 12, mw, 34, 17, th->card);
+                fb_draw_rrect(&fb, mx, 12, mw, 34, 17, gblue);
+                fb_blit_rgba(&fb, mx + 6, 15, GOOGLE_LOGO_28_W, GOOGLE_LOGO_28_H, GOOGLE_LOGO_28_RGBA);
+                fb_draw_hd_text(&fb, &FONT_SM, mx + 42, 21, mw - 130, g_goog_query, th->text);
+                fb_draw_hd_text(&fb, &FONT_XS, mx + mw - 78, 23, 68, "X: Edit", gblue);
 
                 for (int i = 0; i < 3; i++) {
                     int tx = mx + i * 86;
                     int act = (i == g_goog_tab_idx);
-                    fb_draw_hd_text(&fb, &FONT_SM, tx + 10, 88, 72, GOOG_TABS[i], act ? gblue : th->dim);
-                    if (act) fb_fill_rrect(&fb, tx + 6, 108, 60, 3, 1, gblue);
+                    fb_draw_hd_text(&fb, &FONT_SM, tx + 10, 52, 72, GOOG_TABS[i], act ? gblue : th->dim);
+                    if (act) fb_fill_rrect(&fb, tx + 6, 72, 60, 3, 1, gblue);
                 }
-                fb_fill_rect_rgb(&fb, mx, 111, mw, 1, th->border);
+                fb_fill_rect_rgb(&fb, mx, 75, mw, 1, th->border);
 
                 int show_kp = (g_goog_kp_valid && g_goog_tab_idx != 1);
-                int list_y = 118;
+                int list_y = 84;
                 if (show_kp) {
                     int ksel = (g_goog_res_sel < 0);
-                    fb_fill_rrect(&fb, mx, 118, mw, 106, 10, ksel ? th->card_hi : th->card);
-                    fb_draw_rrect(&fb, mx, 118, mw, 106, 10, ksel ? gblue : th->border);
-                    if (ksel) fb_fill_rrect(&fb, mx, 128, 4, 86, 2, gblue);
-                    fb_draw_hd_text(&fb, &FONT_MD, mx + 14, 126, mw - 156, g_goog_kp_title, th->text);
-                    fb_draw_hd_text(&fb, &FONT_XS, mx + mw - 136, 130, 124, ksel ? "A: Full Article" : "Knowledge Card", gblue);
-                    fb_draw_hd_text(&fb, &FONT_XS, mx + 14, 150, mw - 28, g_goog_kp_sub, ggreen);
-                    fb_draw_hd_wrapped(&fb, &FONT_XS, mx + 14, 168, mw - 28, 218, g_goog_kp_desc, th->dim, 0);
-                    list_y = 232;
+                    fb_fill_rrect(&fb, mx, 84, mw, 108, 10, ksel ? th->card_hi : th->card);
+                    fb_draw_rrect(&fb, mx, 84, mw, 108, 10, ksel ? gblue : th->border);
+                    if (ksel) fb_fill_rrect(&fb, mx, 94, 4, 88, 2, gblue);
+                    fb_draw_hd_text(&fb, &FONT_MD, mx + 14, 92, mw - 156, g_goog_kp_title, th->text);
+                    fb_draw_hd_text(&fb, &FONT_XS, mx + mw - 136, 96, 124, ksel ? "A: Full Article" : "Knowledge Card", gblue);
+                    fb_draw_hd_text(&fb, &FONT_XS, mx + 14, 116, mw - 28, g_goog_kp_sub, ggreen);
+                    fb_draw_hd_wrapped(&fb, &FONT_XS, mx + 14, 134, mw - 28, 186, g_goog_kp_desc, th->dim, 0);
+                    list_y = 200;
                 }
 
                 if (g_goog_res_cnt > 0) {
                     int vis = show_kp ? 3 : 4;
-                    int rh = show_kp ? 70 : 80;
+                    int rh = show_kp ? 82 : 88;
                     int cur_idx = (g_goog_res_sel < 0) ? 0 : g_goog_res_sel;
                     int start = (cur_idx >= vis) ? (cur_idx - vis + 1) : 0;
                     for (int i = 0; i < vis && (start + i) < g_goog_res_cnt; i++) {
                         int idx = start + i;
-                        int cy = list_y + i * (rh + 4);
+                        int cy = list_y + i * (rh + 6);
                         int sel = (idx == g_goog_res_sel);
                         fb_fill_rrect(&fb, mx, cy, mw, rh, 8, sel ? th->card_hi : th->card);
                         fb_draw_rrect(&fb, mx, cy, mw, rh, 8, sel ? gblue : th->border);
                         if (sel) fb_fill_rrect(&fb, mx, cy + 8, 4, rh - 16, 2, gblue);
                         const char *badge = (g_goog_res[idx].kind == GITEM_WIKI) ? "WIKI" : "NEWS";
-                        fb_fill_rrect(&fb, mx + 12, cy + 7, 42, 16, 4, (g_goog_res[idx].kind == GITEM_WIKI) ? gblue : ggreen);
-                        fb_draw_hd_text(&fb, &FONT_XS, mx + 17, cy + 8, 36, badge, th->bg);
-                        fb_draw_hd_text(&fb, &FONT_XS, mx + 60, cy + 8, mw - 140, g_goog_res[idx].source, th->dim);
-                        fb_draw_hd_text(&fb, &FONT_SM, mx + 12, cy + 27, mw - 24, g_goog_res[idx].title, sel ? gblue : th->text);
-                        fb_draw_hd_text(&fb, &FONT_XS, mx + 12, cy + 48, mw - 24, g_goog_res[idx].snippet, th->dim);
+                        fb_fill_rrect(&fb, mx + 12, cy + 8, 42, 16, 4, (g_goog_res[idx].kind == GITEM_WIKI) ? gblue : ggreen);
+                        fb_draw_hd_text(&fb, &FONT_XS, mx + 17, cy + 9, 36, badge, th->bg);
+                        fb_draw_hd_text(&fb, &FONT_XS, mx + 60, cy + 9, mw - 140, g_goog_res[idx].source, th->dim);
+                        fb_draw_hd_text(&fb, &FONT_SM, mx + 12, cy + 29, mw - 24, g_goog_res[idx].title, sel ? gblue : th->text);
+                        fb_draw_hd_text(&fb, &FONT_XS, mx + 12, cy + 52, mw - 24, g_goog_res[idx].snippet, th->dim);
                     }
                 } else {
                     fb_draw_hd_text(&fb, &FONT_SM, mx + 14, list_y + 16, mw - 28, "No results found. Press X to search again.", th->dim);
                 }
             } else {
-                draw_app_chrome(&fb, "GOOGLE READER", "U/D: Scroll   B: Back   X: Search   Y: Search Topic   L/R: Link");
-                fb_fill_rrect(&fb, mx, 48, mw, 44, 8, th->card);
-                fb_draw_rrect(&fb, mx, 48, mw, 44, 8, th->border);
-                fb_draw_hd_text(&fb, &FONT_SM, mx + 12, 54, mw - 24, g_web_title, th->text);
-                fb_draw_hd_text(&fb, &FONT_XS, mx + 12, 74, mw - 24, g_web_sub, ggreen);
+                draw_app_chrome(&fb, "GOOGLE READER", "U/D: Scroll   B: Back   X: Search   Y: Search Topic   L/R: Link   HOME: Exit");
+                fb_fill_rrect(&fb, mx, 12, mw, 46, 8, th->card);
+                fb_draw_rrect(&fb, mx, 12, mw, 46, 8, th->border);
+                fb_draw_hd_text(&fb, &FONT_SM, mx + 12, 18, mw - 24, g_web_title, th->text);
+                fb_draw_hd_text(&fb, &FONT_XS, mx + 12, 39, mw - 24, g_web_sub, ggreen);
 
-                int body_h = (g_web_link_cnt > 0) ? 286 : 338;
-                fb_fill_rrect(&fb, mx, 98, mw, body_h, 8, th->panel);
-                fb_draw_rrect(&fb, mx, 98, mw, body_h, 8, th->border);
-                fb_draw_hd_wrapped(&fb, &FONT_SM, mx + 12, 106, mw - 24, 98 + body_h - 8, g_web_text, th->text, g_web_scroll);
+                int body_h = (g_web_link_cnt > 0) ? 336 : 402;
+                fb_fill_rrect(&fb, mx, 64, mw, body_h, 8, th->panel);
+                fb_draw_rrect(&fb, mx, 64, mw, body_h, 8, th->border);
+                fb_draw_hd_wrapped(&fb, &FONT_SM, mx + 12, 72, mw - 24, 64 + body_h - 8, g_web_text, th->text, g_web_scroll);
 
                 if (g_web_link_cnt > 0) {
-                    fb_fill_rrect(&fb, mx, 390, mw, 58, 8, th->card);
-                    fb_draw_rrect(&fb, mx, 390, mw, 58, 8, gblue);
+                    fb_fill_rrect(&fb, mx, 408, mw, 58, 8, th->card);
+                    fb_draw_rrect(&fb, mx, 408, mw, 58, 8, gblue);
                     char lhdr[48];
                     snprintf(lhdr, sizeof(lhdr), "LINK %d / %d  (A: Open)", g_web_link_sel + 1, g_web_link_cnt);
-                    fb_draw_hd_text(&fb, &FONT_XS, mx + 12, 395, mw - 24, lhdr, gblue);
-                    fb_draw_hd_text(&fb, &FONT_SM, mx + 12, 412, mw - 24, g_web_links[g_web_link_sel].label, th->text);
-                    fb_draw_hd_text(&fb, &FONT_XS, mx + 12, 430, mw - 24, g_web_links[g_web_link_sel].url, th->dim);
+                    fb_draw_hd_text(&fb, &FONT_XS, mx + 12, 413, mw - 24, lhdr, gblue);
+                    fb_draw_hd_text(&fb, &FONT_SM, mx + 12, 430, mw - 24, g_web_links[g_web_link_sel].label, th->text);
+                    fb_draw_hd_text(&fb, &FONT_XS, mx + 12, 448, mw - 24, g_web_links[g_web_link_sel].url, th->dim);
                 }
             }
         } else if (sub == SUB_FILES) {
-            draw_app_chrome(&fb, "FILES", "U/D: Select File   Y: Refresh   B/HOME: Exit");
+            draw_app_chrome(&fb, "FILES", "U/D: Select File   Y: Refresh   HOME: Exit");
             int lw = 216;
-            fb_fill_rect_rgb(&fb, lw, 32, 1, 416, th->border);
-            for (int i = 0; i < g_file_count && i < 9; i++) {
-                int y = 36 + i * 44;
+            fb_fill_rect_rgb(&fb, lw, 0, 1, fb.height, th->border);
+            for (int i = 0; i < g_file_count && i < 10; i++) {
+                int y = 12 + i * 46;
                 int sel = (i == g_file_cursor);
-                if (sel) fb_fill_rect_rgb(&fb, 0, y, lw, 42, th->accent);
-                fb_fill_rect_rgb(&fb, 0, y + 42, lw, 1, th->border);
-                fb_draw_hd_text(&fb, &FONT_SM, 12, hd_center_y(&FONT_SM, y, 42), lw - 24, g_files[i].name, sel ? th->bg : th->text);
+                if (sel) fb_fill_rect_rgb(&fb, 0, y, lw, 44, th->accent);
+                fb_fill_rect_rgb(&fb, 0, y + 44, lw, 1, th->border);
+                fb_draw_hd_text(&fb, &FONT_SM, 12, hd_center_y(&FONT_SM, y, 44), lw - 24, g_files[i].name, sel ? th->bg : th->text);
             }
             int mx = lw + 12, mw = fb.width - mx - 12;
-            fb_fill_rect_rgb(&fb, mx, 42, mw, 396, th->card);
-            fb_draw_rrect(&fb, mx, 42, mw, 396, 0, th->border);
-            fb_draw_hd_wrapped(&fb, &FONT_SM, mx + 14, 54, mw - 28, 430, g_file_preview, th->text, 0);
+            fb_fill_rect_rgb(&fb, mx, 12, mw, 456, th->card);
+            fb_draw_rrect(&fb, mx, 12, mw, 456, 0, th->border);
+            fb_draw_hd_wrapped(&fb, &FONT_SM, mx + 14, 24, mw - 28, 458, g_file_preview, th->text, 0);
         } else if (sub == SUB_SEARCH) {
             draw_universal_search(&fb);
         } else if (sub == SUB_MODELS) {
             draw_models_modal(&fb);
-        } else if (sub >= SUB_CHATGPT && sub <= SUB_ARTWALL) {
+        } else if (sub >= SUB_CHATGPT && sub <= SUB_TERMINAL) {
             draw_new_app_subview(&fb, sub);
         } else if (rail == RAIL_AI) {
             draw_ide_chrome(&fb, RAIL_AI,
@@ -4075,13 +4512,21 @@ int main(void) {
             draw_system_view(&fb, sys_cursor);
         }
 
+        if (sub != SUB_NONE && sub != SUB_SEARCH && sub != SUB_MODELS && sub != SUB_INPUT_TEST && g_show_hint) {
+            draw_app_hint_overlay(&fb);
+        }
+
         fb_present(&fb);
         need_redraw = 0;
         last_draw = mono_now();
         }
 
         UiButton b = poll_retroid_gpio();
-        if (b == UI_NONE) b = poll_button(in_fds, in_cnt);
+        if (b == UI_NONE) {
+            int pto = (sub == SUB_METRONOME && g_met_running) ? 8000 :
+                      (sub == SUB_TERMINAL && (g_term_pid > 0 || g_term_fd >= 0)) ? 12000 : 25000;
+            b = poll_button_timeout(in_fds, in_cnt, pto);
+        }
         if (sub == SUB_GOL && g_gol_running && b == UI_NONE) {
             gol_step();
             need_redraw = 1;
@@ -4102,15 +4547,23 @@ int main(void) {
             continue;
         }
         if (b == UI_HOME) {
+            g_show_hint = 0;
             if (sub == SUB_AI_OSK) {
                 stop_osk_llm_sug();
                 sub = (g_osk_mode == OSK_WIFI_PASS) ? SUB_WIFI :
                       (g_osk_mode == OSK_YT_SEARCH) ? SUB_YOUTUBE :
                       (g_osk_mode == OSK_GOOGLE) ? SUB_GOOGLE :
                       (g_osk_mode == OSK_CHATGPT || g_osk_mode == OSK_CHATGPT_KEY) ? SUB_CHATGPT :
+                      (g_osk_mode == OSK_MAIL_EMAIL || g_osk_mode == OSK_MAIL_PASS || g_osk_mode == OSK_MAIL_SERVER) ? SUB_EMAIL :
+                      (g_osk_mode == OSK_TERM) ? SUB_TERMINAL :
+                      (g_osk_mode == OSK_CLOCK_CITY) ? SUB_CLOCK :
                       (g_osk_mode == OSK_WEATHER_CITY) ? SUB_WEATHER : SUB_NONE;
             } else if (sub != SUB_NONE) {
                 if (sub == SUB_METRONOME) { g_met_running = 0; metronome_audio_stop(); }
+                if (sub == SUB_PHOTOS) g_photo_slide = 0;
+                if (sub == SUB_ARTWALL) g_art_slide = 0;
+                if (sub == SUB_TERMINAL) { term_stop_cmd(); g_term_menu = 0; }
+                if (sub == SUB_BIBLE) bible_save_state();
                 sub = SUB_NONE;
             } else {
                 rail = RAIL_AI;
@@ -4120,6 +4573,19 @@ int main(void) {
                 g_has_session = 0;
             }
             continue;
+        }
+
+        if (sub != SUB_NONE && sub != SUB_SEARCH && sub != SUB_MODELS && sub != SUB_INPUT_TEST) {
+            if (b == UI_SELECT) {
+                g_show_hint = !g_show_hint;
+                continue;
+            }
+            if (g_show_hint) {
+                if (b == UI_B || b == UI_A || b == UI_START) {
+                    g_show_hint = 0;
+                    continue;
+                }
+            }
         }
 
         if (sub != SUB_INPUT_TEST && sub != SUB_GOL) {
@@ -4210,16 +4676,20 @@ int main(void) {
             } else if (b == UI_RIGHT) {
                 if (g_osk_r == -1) g_osk_sug_idx = (g_osk_sug_idx + 1) % 3;
                 else g_osk_c = (g_osk_c + 1) % 10;
+            } else if (b == UI_Y) {
+                g_osk_layer = (g_osk_layer + 1) % 3;
+            } else if (b == UI_L2) {
+                g_osk_show_secret = !g_osk_show_secret;
             } else if (b == UI_A) {
                 if (g_osk_r == -1) {
                     const char *sugs[3];
                     get_osk_suggestions(g_custom_prompt, sugs);
                     apply_osk_suggestion(sugs[g_osk_sug_idx]);
-                    start_osk_llm_sug(g_custom_prompt);
+                    if (g_osk_mode == OSK_CHAT) start_osk_llm_sug(g_custom_prompt);
                 } else {
                     size_t len = strlen(g_custom_prompt);
                     if (len + 1 < sizeof(g_custom_prompt)) {
-                        g_custom_prompt[len] = OSK_ROWS[g_osk_r][g_osk_c];
+                        g_custom_prompt[len] = OSK_LAYERS[g_osk_layer][g_osk_r][g_osk_c];
                         g_custom_prompt[len + 1] = '\0';
                     }
                 }
@@ -4228,7 +4698,7 @@ int main(void) {
                 if (len + 1 < sizeof(g_custom_prompt)) {
                     g_custom_prompt[len] = ' ';
                     g_custom_prompt[len + 1] = '\0';
-                    start_osk_llm_sug(g_custom_prompt);
+                    if (g_osk_mode == OSK_CHAT) start_osk_llm_sug(g_custom_prompt);
                 }
             } else if (b == UI_B) {
                 size_t len = strlen(g_custom_prompt);
@@ -4239,9 +4709,12 @@ int main(void) {
                           (g_osk_mode == OSK_YT_SEARCH) ? SUB_YOUTUBE :
                           (g_osk_mode == OSK_GOOGLE) ? SUB_GOOGLE :
                           (g_osk_mode == OSK_CHATGPT || g_osk_mode == OSK_CHATGPT_KEY) ? SUB_CHATGPT :
+                          (g_osk_mode == OSK_MAIL_EMAIL || g_osk_mode == OSK_MAIL_PASS || g_osk_mode == OSK_MAIL_SERVER) ? SUB_EMAIL :
+                          (g_osk_mode == OSK_TERM) ? SUB_TERMINAL :
+                          (g_osk_mode == OSK_CLOCK_CITY) ? SUB_CLOCK :
                           (g_osk_mode == OSK_WEATHER_CITY) ? SUB_WEATHER : SUB_NONE;
                 }
-            } else if (b == UI_START && g_custom_prompt[0] != '\0') {
+            } else if (b == UI_START && (g_custom_prompt[0] != '\0' || g_osk_mode == OSK_MAIL_EMAIL || g_osk_mode == OSK_MAIL_PASS || g_osk_mode == OSK_MAIL_SERVER || g_osk_mode == OSK_TERM)) {
                 stop_osk_llm_sug();
                 if (g_osk_mode == OSK_WIFI_PASS) {
                     sub = SUB_WIFI;
@@ -4263,6 +4736,32 @@ int main(void) {
                     sub = SUB_WEATHER;
                     snprintf(g_wx_city, sizeof(g_wx_city), "%s", g_custom_prompt);
                     weather_fetch();
+                } else if (g_osk_mode == OSK_CLOCK_CITY) {
+                    sub = SUB_CLOCK;
+                    g_clock_sel = 0;
+                    snprintf(g_clock_msg, sizeof(g_clock_msg), "LOOKING UP CITY...");
+                    draw_new_app_subview(&fb, SUB_CLOCK);
+                    fb_present(&fb);
+                    clock_set_city(g_custom_prompt);
+                } else if (g_osk_mode == OSK_MAIL_EMAIL) {
+                    sub = SUB_EMAIL;
+                    snprintf(g_mail_user, sizeof(g_mail_user), "%s", g_custom_prompt);
+                    g_mail_err[0] = '\0';
+                    g_mail_form_sel = 2;
+                } else if (g_osk_mode == OSK_MAIL_PASS) {
+                    sub = SUB_EMAIL;
+                    snprintf(g_mail_pass, sizeof(g_mail_pass), "%s", g_custom_prompt);
+                    g_mail_err[0] = '\0';
+                    g_mail_form_sel = 4;
+                } else if (g_osk_mode == OSK_MAIL_SERVER) {
+                    sub = SUB_EMAIL;
+                    snprintf(g_mail_server, sizeof(g_mail_server), "%s", g_custom_prompt);
+                    g_mail_err[0] = '\0';
+                    g_mail_form_sel = 4;
+                } else if (g_osk_mode == OSK_TERM) {
+                    sub = SUB_TERMINAL;
+                    snprintf(g_term_cmd, sizeof(g_term_cmd), "%s", g_custom_prompt);
+                    if (g_term_cmd[0]) term_start_cmd(g_term_cmd);
                 } else {
                     sub = SUB_NONE;
                     focus_main = 1;
@@ -4271,7 +4770,7 @@ int main(void) {
                 }
             }
         } else if (sub == SUB_CHATGPT) {
-            if (b == UI_B) sub = SUB_NONE;
+            if (b == UI_B) g_cgpt_scroll = 0;
             else if (b == UI_UP && g_cgpt_scroll > 0) g_cgpt_scroll--;
             else if (b == UI_DOWN) g_cgpt_scroll++;
             else if (b == UI_X || b == UI_A) {
@@ -4285,38 +4784,277 @@ int main(void) {
                 g_osk_r = 1; g_osk_c = 0;
                 sub = SUB_AI_OSK;
             }
-        } else if (sub == SUB_MEDIA) {
-            if (b == UI_B) sub = SUB_NONE;
-            else if (b == UI_Y) media_scan_all();
-            else if (g_media_count > 0) {
-                if (b == UI_UP) g_media_cursor = (g_media_cursor + g_media_count - 1) % g_media_count;
-                else if (b == UI_DOWN) g_media_cursor = (g_media_cursor + 1) % g_media_count;
-                else if (b == UI_A || b == UI_START) media_play_item(&fb, &g_media[g_media_cursor], in_fds, in_cnt);
+        } else if (sub == SUB_VIDEO) {
+            if (b == UI_Y) video_scan_all();
+            else if (g_video_count > 0) {
+                if (b == UI_LEFT) {
+                    if (g_video_cursor > 0) g_video_cursor--;
+                    else g_video_cursor = g_video_count - 1;
+                } else if (b == UI_RIGHT) {
+                    g_video_cursor = (g_video_cursor + 1) % g_video_count;
+                } else if (b == UI_UP) {
+                    if (g_video_cursor >= 3) g_video_cursor -= 3;
+                } else if (b == UI_DOWN) {
+                    if (g_video_cursor + 3 < g_video_count) g_video_cursor += 3;
+                    else g_video_cursor = g_video_count - 1;
+                } else if (b == UI_L1 && g_video_cursor >= 6) {
+                    g_video_cursor -= 6;
+                } else if (b == UI_R1 && g_video_cursor + 6 < g_video_count) {
+                    g_video_cursor += 6;
+                } else if (b == UI_A || b == UI_START) {
+                    if (video_play_item(&fb, &g_videos[g_video_cursor], in_fds, in_cnt)) {
+                        sub = SUB_NONE;
+                    }
+                }
+            }
+        } else if (sub == SUB_MUSIC) {
+            if (b == UI_Y) music_scan_all();
+            else if (b == UI_LEFT) g_music_viz_idx = (g_music_viz_idx + MUSIC_VIZ_COUNT - 1) % MUSIC_VIZ_COUNT;
+            else if (b == UI_RIGHT) g_music_viz_idx = (g_music_viz_idx + 1) % MUSIC_VIZ_COUNT;
+            else if (g_music_count > 0) {
+                if (b == UI_UP) g_music_cursor = (g_music_cursor + g_music_count - 1) % g_music_count;
+                else if (b == UI_DOWN) g_music_cursor = (g_music_cursor + 1) % g_music_count;
+                else if (b == UI_L1) g_music_cursor = (g_music_cursor >= 8) ? (g_music_cursor - 8) : 0;
+                else if (b == UI_R1) {
+                    g_music_cursor += 8;
+                    if (g_music_cursor >= g_music_count) g_music_cursor = g_music_count - 1;
+                } else if (b == UI_A || b == UI_START) {
+                    if (music_play_item(&fb, g_music_cursor, in_fds, in_cnt)) {
+                        sub = SUB_NONE;
+                    }
+                }
             }
         } else if (sub == SUB_EMAIL) {
-            if (b == UI_B) sub = SUB_NONE;
-            else if (b == UI_Y) mail_sync_imap();
-            else if (b == UI_UP) g_mail_cursor = (g_mail_cursor + g_mail_count - 1) % g_mail_count;
-            else if (b == UI_DOWN) g_mail_cursor = (g_mail_cursor + 1) % g_mail_count;
+            mail_load_conf();
+            if (g_mail_view == MAIL_SIGNIN) {
+                int max_f = g_mail_signed_in ? 5 : 4;
+                if (b == UI_UP) {
+                    g_mail_form_sel = (g_mail_form_sel + max_f) % (max_f + 1);
+                } else if (b == UI_DOWN) {
+                    g_mail_form_sel = (g_mail_form_sel + 1) % (max_f + 1);
+                } else if (g_mail_form_sel == 0 && (b == UI_LEFT || b == UI_RIGHT)) {
+                    g_mail_provider = (g_mail_provider + (b == UI_RIGHT ? 1 : (MAIL_PROV_COUNT - 1))) % MAIL_PROV_COUNT;
+                    snprintf(g_mail_server, sizeof(g_mail_server), "%s", MAIL_PROVIDERS[g_mail_provider].server);
+                    g_mail_err[0] = '\0';
+                } else if (g_mail_signed_in && g_mail_form_sel >= 4 && (b == UI_LEFT || b == UI_RIGHT)) {
+                    g_mail_form_sel = (g_mail_form_sel == 4) ? 5 : 4;
+                } else if (b == UI_B && g_mail_signed_in) {
+                    g_mail_view = MAIL_INBOX;
+                } else if (b == UI_A || b == UI_START) {
+                    if (g_mail_form_sel == 0) {
+                        g_mail_provider = (g_mail_provider + 1) % MAIL_PROV_COUNT;
+                        snprintf(g_mail_server, sizeof(g_mail_server), "%s", MAIL_PROVIDERS[g_mail_provider].server);
+                    } else if (g_mail_form_sel == 1) {
+                        g_osk_mode = OSK_MAIL_EMAIL;
+                        g_osk_layer = 0;
+                        g_osk_show_secret = 0;
+                        snprintf(g_custom_prompt, sizeof(g_custom_prompt), "%s", g_mail_user);
+                        g_osk_r = 1; g_osk_c = 0;
+                        sub = SUB_AI_OSK;
+                    } else if (g_mail_form_sel == 2) {
+                        g_osk_mode = OSK_MAIL_PASS;
+                        g_osk_layer = 0;
+                        g_osk_show_secret = 0;
+                        snprintf(g_custom_prompt, sizeof(g_custom_prompt), "%s", g_mail_pass);
+                        g_osk_r = 1; g_osk_c = 0;
+                        sub = SUB_AI_OSK;
+                    } else if (g_mail_form_sel == 3) {
+                        g_osk_mode = OSK_MAIL_SERVER;
+                        g_osk_layer = 0;
+                        g_osk_show_secret = 0;
+                        snprintf(g_custom_prompt, sizeof(g_custom_prompt), "%s", g_mail_server);
+                        g_osk_r = 1; g_osk_c = 0;
+                        sub = SUB_AI_OSK;
+                    } else if (g_mail_form_sel == 4) {
+                        snprintf(g_mail_err, sizeof(g_mail_err), "Connecting to %s...", g_mail_server);
+                        draw_new_app_subview(&fb, SUB_EMAIL);
+                        fb_present(&fb);
+                        mail_sync_imap();
+                    } else if (g_mail_form_sel == 5 && g_mail_signed_in) {
+                        mail_sign_out();
+                    }
+                }
+            } else if (g_mail_view == MAIL_READER) {
+                if (b == UI_B) {
+                    g_mail_view = MAIL_INBOX;
+                } else if (b == UI_UP && g_mail_scroll > 0) {
+                    g_mail_scroll--;
+                } else if (b == UI_DOWN && g_mail_count > 0) {
+                    int max_s = count_wrapped_lines(&FONT_SM, fb.width - 40, g_mail[g_mail_cursor].body) - 18;
+                    if (max_s < 0) max_s = 0;
+                    if (g_mail_scroll < max_s) g_mail_scroll++;
+                } else if (b == UI_L2) {
+                    g_mail_scroll = (g_mail_scroll > 8) ? (g_mail_scroll - 8) : 0;
+                } else if (b == UI_R2 && g_mail_count > 0) {
+                    int max_s = count_wrapped_lines(&FONT_SM, fb.width - 40, g_mail[g_mail_cursor].body) - 18;
+                    if (max_s < 0) max_s = 0;
+                    g_mail_scroll += 8;
+                    if (g_mail_scroll > max_s) g_mail_scroll = max_s;
+                } else if (b == UI_Y && g_mail_count > 0) {
+                    g_mail[g_mail_cursor].body_loaded = 0;
+                    snprintf(g_mail[g_mail_cursor].body, sizeof(g_mail[g_mail_cursor].body), "Reloading message...");
+                    draw_new_app_subview(&fb, SUB_EMAIL);
+                    fb_present(&fb);
+                    mail_fetch_body(g_mail_cursor);
+                }
+            } else {
+                if (b == UI_X) {
+                    g_mail_view = MAIL_SIGNIN;
+                    g_mail_form_sel = 4;
+                    g_mail_err[0] = '\0';
+                } else if (b == UI_Y) {
+                    snprintf(g_mail_status, sizeof(g_mail_status), "SYNCING INBOX...");
+                    draw_new_app_subview(&fb, SUB_EMAIL);
+                    fb_present(&fb);
+                    mail_sync_imap();
+                } else if (g_mail_count > 0) {
+                    if (b == UI_UP) {
+                        g_mail_cursor = (g_mail_cursor + g_mail_count - 1) % g_mail_count;
+                    } else if (b == UI_DOWN) {
+                        g_mail_cursor = (g_mail_cursor + 1) % g_mail_count;
+                    } else if (b == UI_A || b == UI_START) {
+                        g_mail_scroll = 0;
+                        g_mail_view = MAIL_READER;
+                        if (!g_mail[g_mail_cursor].body_loaded) {
+                            snprintf(g_mail[g_mail_cursor].body, sizeof(g_mail[g_mail_cursor].body), "Downloading message...");
+                            draw_new_app_subview(&fb, SUB_EMAIL);
+                            fb_present(&fb);
+                            mail_fetch_body(g_mail_cursor);
+                        }
+                    }
+                }
+            }
         } else if (sub == SUB_BIBLE) {
-            if (b == UI_B) sub = SUB_NONE;
-            else if (b == UI_LEFT || b == UI_L1) { g_bible_idx = (g_bible_idx + 6) % 7; g_bible_scroll = 0; }
-            else if (b == UI_RIGHT || b == UI_R1) { g_bible_idx = (g_bible_idx + 1) % 7; g_bible_scroll = 0; }
-            else if (b == UI_UP && g_bible_scroll > 0) g_bible_scroll--;
-            else if (b == UI_DOWN) g_bible_scroll++;
-            else if (b == UI_Y) g_bible_bookmark = g_bible_idx;
+            if (!g_bible_ready) bible_init();
+            if (g_bible_mode == 0) {
+                if (b == UI_A) {
+                    g_bible_pick_book = g_bible_book;
+                    g_bible_pick_chap = g_bible_chap;
+                    g_bible_mode = 1;
+                } else if (b == UI_LEFT || b == UI_UP || b == UI_RIGHT || b == UI_DOWN || b == UI_L1 || b == UI_R1) {
+                    int dir = (b == UI_RIGHT || b == UI_DOWN || b == UI_R1) ? 1 : -1;
+                    int is_ch = (b == UI_L1 || b == UI_R1);
+                    if (!g_bible_flip_a) g_bible_flip_a = malloc((size_t)fb.width * (size_t)fb.height * 4);
+                    if (!g_bible_flip_b) g_bible_flip_b = malloc((size_t)fb.width * (size_t)fb.height * 4);
+                    if (g_bible_flip_a && g_bible_flip_b) {
+                        bible_copy_fb(&fb, g_bible_flip_a);
+                        if (is_ch) bible_step_chapter(dir);
+                        else bible_step_page(dir);
+                        draw_new_app_subview(&fb, SUB_BIBLE);
+                        bible_copy_fb(&fb, g_bible_flip_b);
+                        bible_animate_flip(&fb, g_bible_flip_a, g_bible_flip_b, dir);
+                    } else {
+                        if (is_ch) bible_step_chapter(dir);
+                        else bible_step_page(dir);
+                    }
+                    bible_save_state();
+                } else if (b == UI_B) {
+                    if (g_bible_page > 0) {
+                        if (!g_bible_flip_a) g_bible_flip_a = malloc((size_t)fb.width * (size_t)fb.height * 4);
+                        if (!g_bible_flip_b) g_bible_flip_b = malloc((size_t)fb.width * (size_t)fb.height * 4);
+                        if (g_bible_flip_a && g_bible_flip_b) {
+                            bible_copy_fb(&fb, g_bible_flip_a);
+                            g_bible_page = 0;
+                            draw_new_app_subview(&fb, SUB_BIBLE);
+                            bible_copy_fb(&fb, g_bible_flip_b);
+                            bible_animate_flip(&fb, g_bible_flip_a, g_bible_flip_b, -1);
+                        } else {
+                            g_bible_page = 0;
+                        }
+                    }
+                } else if (b == UI_L2) {
+                    if (g_bible_font_idx > 0) {
+                        g_bible_font_idx--;
+                        bible_paginate();
+                        bible_save_state();
+                    }
+                } else if (b == UI_R2) {
+                    if (g_bible_font_idx < 2) {
+                        g_bible_font_idx++;
+                        bible_paginate();
+                        bible_save_state();
+                    }
+                } else if (b == UI_X) {
+                    g_bible_theme = (g_bible_theme + 1) % 3;
+                    bible_save_state();
+                } else if (b == UI_Y) {
+                    bible_save_bookmark();
+                } else if (b == UI_START) {
+                    bible_load_chapter(g_bible_bm_book, g_bible_bm_chap);
+                    if (g_bible_bm_page >= 0 && g_bible_bm_page < g_bible_page_cnt) g_bible_page = g_bible_bm_page;
+                    bible_save_state();
+                }
+            } else if (g_bible_mode == 1) {
+                if (b == UI_B) g_bible_mode = 0;
+                else if (b == UI_UP) g_bible_pick_book = (g_bible_pick_book + g_bible_book_cnt - 1) % g_bible_book_cnt;
+                else if (b == UI_DOWN) g_bible_pick_book = (g_bible_pick_book + 1) % g_bible_book_cnt;
+                else if (b == UI_L1) g_bible_pick_book = 0;
+                else if (b == UI_R1 && g_bible_book_cnt > 39) g_bible_pick_book = 39;
+                else if (b == UI_X) { g_bible_theme = (g_bible_theme + 1) % 3; bible_save_state(); }
+                else if (b == UI_START || b == UI_Y) {
+                    bible_load_chapter(g_bible_bm_book, g_bible_bm_chap);
+                    if (g_bible_bm_page >= 0 && g_bible_bm_page < g_bible_page_cnt) g_bible_page = g_bible_bm_page;
+                    g_bible_mode = 0;
+                } else if (b == UI_A || b == UI_RIGHT) {
+                    g_bible_pick_chap = (g_bible_pick_book == g_bible_book) ? g_bible_chap : 0;
+                    g_bible_mode = 2;
+                }
+            } else {
+                int cc = g_bible_books[g_bible_pick_book].chap_cnt;
+                if (b == UI_B) g_bible_mode = 1;
+                else if (b == UI_LEFT && g_bible_pick_chap > 0) g_bible_pick_chap--;
+                else if (b == UI_RIGHT && g_bible_pick_chap + 1 < cc) g_bible_pick_chap++;
+                else if (b == UI_UP && g_bible_pick_chap >= 7) g_bible_pick_chap -= 7;
+                else if (b == UI_DOWN && g_bible_pick_chap + 7 < cc) g_bible_pick_chap += 7;
+                else if (b == UI_A || b == UI_START) {
+                    bible_load_chapter(g_bible_pick_book, g_bible_pick_chap);
+                    bible_save_state();
+                    g_bible_mode = 0;
+                }
+            }
         } else if (sub == SUB_WEATHER) {
-            if (b == UI_B) sub = SUB_NONE;
+            if (b == UI_LEFT && g_wx_hour_scroll > 0) g_wx_hour_scroll--;
+            else if (b == UI_RIGHT && g_wx_hour_scroll + 8 < g_wx_hour_cnt) g_wx_hour_scroll++;
             else if (b == UI_Y) weather_fetch();
-            else if (b == UI_X || b == UI_A) {
+            else if (b == UI_B && g_wx_city[0]) {
+                g_wx_city[0] = '\0';
+                weather_fetch();
+            } else if (b == UI_X || b == UI_A) {
                 g_osk_mode = OSK_WEATHER_CITY;
                 g_custom_prompt[0] = '\0';
                 g_osk_r = 1; g_osk_c = 0;
                 sub = SUB_AI_OSK;
             }
         } else if (sub == SUB_CLOCK) {
-            if (b == UI_B) sub = SUB_NONE;
-            else if (b == UI_A || b == UI_START) {
+            g_clock_msg[0] = '\0';
+            if (b == UI_B) {
+                if (g_sw_running) {
+                    g_sw_accum = clock_sw_elapsed();
+                    g_sw_running = 0;
+                }
+            } else if (b == UI_UP) {
+                g_clock_sel = (g_clock_sel + 5) % 6;
+            } else if (b == UI_DOWN) {
+                g_clock_sel = (g_clock_sel + 1) % 6;
+            } else if (b == UI_L1 || b == UI_L2 || b == UI_LEFT || b == UI_RIGHT) {
+                g_osk_mode = OSK_CLOCK_CITY;
+                g_osk_layer = 0;
+                g_osk_show_secret = 0;
+                g_custom_prompt[0] = '\0';
+                g_osk_r = 1; g_osk_c = 0;
+                sub = SUB_AI_OSK;
+            } else if (b == UI_R1 || b == UI_R2) {
+                g_clock_sel = 0;
+                snprintf(g_clock_msg, sizeof(g_clock_msg), "SYNCING WI-FI...");
+                draw_new_app_subview(&fb, SUB_CLOCK);
+                fb_present(&fb);
+                clock_reset_auto_loc();
+            } else if (b == UI_A) {
+                if (!g_sw_running) {
+                    gettimeofday(&g_sw_start, NULL);
+                    g_sw_running = 1;
+                }
+            } else if (b == UI_START) {
                 if (g_sw_running) {
                     g_sw_accum = clock_sw_elapsed();
                     g_sw_running = 0;
@@ -4330,28 +5068,39 @@ int main(void) {
                 g_sw_running = 0; g_sw_accum = 0.0; g_sw_lap_cnt = 0;
             }
         } else if (sub == SUB_METRONOME) {
-            if (b == UI_B) { g_met_running = 0; metronome_audio_stop(); sub = SUB_NONE; }
-            else if (b == UI_A || b == UI_START) {
+            if (b == UI_B) {
+                if (g_met_running) {
+                    g_met_running = 0;
+                    metronome_audio_stop();
+                }
+            } else if (b == UI_A) {
+                if (!g_met_running) {
+                    g_met_running = 1;
+                    g_met_beat = 0;
+                    g_met_start_mono = mono_now();
+                    metronome_audio_start(g_met_bpm, MET_SIGS[g_met_sig_idx]);
+                }
+            } else if (b == UI_START) {
                 g_met_running = !g_met_running;
                 if (g_met_running) {
                     g_met_beat = 0;
-                    gettimeofday(&g_met_last, NULL);
+                    g_met_start_mono = mono_now();
                     metronome_audio_start(g_met_bpm, MET_SIGS[g_met_sig_idx]);
                 } else {
                     metronome_audio_stop();
                 }
             } else if (b == UI_LEFT && g_met_bpm > 40) {
                 g_met_bpm -= 5;
-                if (g_met_running) { g_met_beat = 0; gettimeofday(&g_met_last, NULL); metronome_audio_start(g_met_bpm, MET_SIGS[g_met_sig_idx]); }
+                if (g_met_running) { g_met_beat = 0; g_met_start_mono = mono_now(); metronome_audio_start(g_met_bpm, MET_SIGS[g_met_sig_idx]); }
             } else if (b == UI_RIGHT && g_met_bpm < 220) {
                 g_met_bpm += 5;
-                if (g_met_running) { g_met_beat = 0; gettimeofday(&g_met_last, NULL); metronome_audio_start(g_met_bpm, MET_SIGS[g_met_sig_idx]); }
+                if (g_met_running) { g_met_beat = 0; g_met_start_mono = mono_now(); metronome_audio_start(g_met_bpm, MET_SIGS[g_met_sig_idx]); }
             } else if (b == UI_UP) {
                 g_met_sig_idx = (g_met_sig_idx + 1) % 4;
-                if (g_met_running) { g_met_beat = 0; gettimeofday(&g_met_last, NULL); metronome_audio_start(g_met_bpm, MET_SIGS[g_met_sig_idx]); }
+                if (g_met_running) { g_met_beat = 0; g_met_start_mono = mono_now(); metronome_audio_start(g_met_bpm, MET_SIGS[g_met_sig_idx]); }
             } else if (b == UI_DOWN) {
                 g_met_sig_idx = (g_met_sig_idx + 3) % 4;
-                if (g_met_running) { g_met_beat = 0; gettimeofday(&g_met_last, NULL); metronome_audio_start(g_met_bpm, MET_SIGS[g_met_sig_idx]); }
+                if (g_met_running) { g_met_beat = 0; g_met_start_mono = mono_now(); metronome_audio_start(g_met_bpm, MET_SIGS[g_met_sig_idx]); }
             } else if (b == UI_Y) {
                 struct timeval now_t;
                 gettimeofday(&now_t, NULL);
@@ -4360,23 +5109,118 @@ int main(void) {
                     int nb = (int)(60.0 / dt + 0.5);
                     if (nb >= 40 && nb <= 220) {
                         g_met_bpm = nb;
-                        if (g_met_running) { g_met_beat = 0; gettimeofday(&g_met_last, NULL); metronome_audio_start(g_met_bpm, MET_SIGS[g_met_sig_idx]); }
+                        if (g_met_running) { g_met_beat = 0; g_met_start_mono = mono_now(); metronome_audio_start(g_met_bpm, MET_SIGS[g_met_sig_idx]); }
                     }
                 }
                 g_met_tap_last = now_t;
             }
         } else if (sub == SUB_PHOTOS) {
-            int pcnt = g_photo_count > 0 ? g_photo_count : 5;
-            if (b == UI_B) { g_photo_slide = 0; sub = SUB_NONE; }
-            else if (b == UI_LEFT) { g_photo_idx = (g_photo_idx + pcnt - 1) % pcnt; gettimeofday(&g_photo_tick, NULL); }
-            else if (b == UI_RIGHT) { g_photo_idx = (g_photo_idx + 1) % pcnt; gettimeofday(&g_photo_tick, NULL); }
-            else if (b == UI_A || b == UI_START) { g_photo_slide = !g_photo_slide; gettimeofday(&g_photo_tick, NULL); }
-            else if (b == UI_Y) g_photo_fill = !g_photo_fill;
+            if (b == UI_B) {
+                if (g_photo_slide) g_photo_slide = 0;
+            } else if (g_photo_count == 0) {
+                if (b == UI_Y) photos_scan_all();
+            } else if (b == UI_LEFT) {
+                g_photo_idx = (g_photo_idx + g_photo_count - 1) % g_photo_count;
+                gettimeofday(&g_photo_tick, NULL);
+            } else if (b == UI_RIGHT) {
+                g_photo_idx = (g_photo_idx + 1) % g_photo_count;
+                gettimeofday(&g_photo_tick, NULL);
+            } else if (b == UI_A) {
+                if (!g_photo_slide) { g_photo_slide = 1; gettimeofday(&g_photo_tick, NULL); }
+            } else if (b == UI_START) {
+                g_photo_slide = !g_photo_slide;
+                gettimeofday(&g_photo_tick, NULL);
+            } else if (b == UI_Y) {
+                g_photo_fill = !g_photo_fill;
+            }
         } else if (sub == SUB_ARTWALL) {
-            if (b == UI_B) sub = SUB_NONE;
-            else if (b == UI_LEFT) g_art_mode = (g_art_mode + 3) % 4;
-            else if (b == UI_RIGHT) g_art_mode = (g_art_mode + 1) % 4;
-            else if (b == UI_Y) g_art_clock = !g_art_clock;
+            if (b == UI_B) {
+                if (g_art_slide) g_art_slide = 0;
+            } else if (b == UI_LEFT) {
+                g_art_idx = (g_art_idx + ART_MASTERPIECE_COUNT - 1) % ART_MASTERPIECE_COUNT;
+                gettimeofday(&g_art_tick, NULL);
+            } else if (b == UI_RIGHT) {
+                g_art_idx = (g_art_idx + 1) % ART_MASTERPIECE_COUNT;
+                gettimeofday(&g_art_tick, NULL);
+            } else if (b == UI_L1) {
+                g_art_idx = (g_art_idx + ART_MASTERPIECE_COUNT - 10) % ART_MASTERPIECE_COUNT;
+                gettimeofday(&g_art_tick, NULL);
+            } else if (b == UI_R1) {
+                g_art_idx = (g_art_idx + 10) % ART_MASTERPIECE_COUNT;
+                gettimeofday(&g_art_tick, NULL);
+            } else if (b == UI_A) {
+                if (!g_art_slide) { g_art_slide = 1; gettimeofday(&g_art_tick, NULL); }
+            } else if (b == UI_START) {
+                g_art_slide = !g_art_slide;
+                gettimeofday(&g_art_tick, NULL);
+            } else if (b == UI_X) {
+                g_art_fill = !g_art_fill;
+            } else if (b == UI_Y) {
+                g_art_hud = (g_art_hud + 1) % 3;
+            }
+        } else if (sub == SUB_TERMINAL) {
+            if (g_term_menu) {
+                if (b == UI_B || b == UI_Y) {
+                    g_term_menu = 0;
+                } else if (b == UI_UP) {
+                    g_term_menu_sel = (g_term_menu_sel + TERM_PRESET_CNT - 1) % TERM_PRESET_CNT;
+                } else if (b == UI_DOWN) {
+                    g_term_menu_sel = (g_term_menu_sel + 1) % TERM_PRESET_CNT;
+                } else if (b == UI_A || b == UI_START) {
+                    const char *pcmd = TERM_PRESETS[g_term_menu_sel].cmd;
+                    g_term_menu = 0;
+                    term_start_cmd(pcmd);
+                }
+            } else if (b == UI_B) {
+                if (g_term_pid > 0) term_stop_cmd();
+                else if (g_term_scroll > 0) g_term_scroll = 0;
+                else if (g_term_cmd[0]) g_term_cmd[0] = '\0';
+            } else if (b == UI_Y) {
+                g_term_menu = 1;
+            } else if (b == UI_X) {
+                if (g_term_pid <= 0) term_clear();
+            } else if (b == UI_UP) {
+                g_term_scroll += 3;
+            } else if (b == UI_DOWN) {
+                g_term_scroll = (g_term_scroll > 3) ? (g_term_scroll - 3) : 0;
+            } else if (b == UI_L2) {
+                g_term_scroll += 12;
+            } else if (b == UI_R2) {
+                g_term_scroll = (g_term_scroll > 12) ? (g_term_scroll - 12) : 0;
+            } else if (b == UI_L1 && g_term_hist_cnt > 0) {
+                if (g_term_hist_pos > 0) g_term_hist_pos--;
+                snprintf(g_term_cmd, sizeof(g_term_cmd), "%s", g_term_hist[g_term_hist_pos]);
+            } else if (b == UI_R1 && g_term_hist_cnt > 0) {
+                if (g_term_hist_pos + 1 < g_term_hist_cnt) {
+                    g_term_hist_pos++;
+                    snprintf(g_term_cmd, sizeof(g_term_cmd), "%s", g_term_hist[g_term_hist_pos]);
+                } else {
+                    g_term_hist_pos = g_term_hist_cnt;
+                    g_term_cmd[0] = '\0';
+                }
+            } else if (b == UI_START) {
+                if (g_term_pid <= 0) {
+                    if (g_term_cmd[0]) {
+                        term_start_cmd(g_term_cmd);
+                    } else {
+                        g_osk_mode = OSK_TERM;
+                        g_osk_layer = 0;
+                        g_osk_show_secret = 0;
+                        g_custom_prompt[0] = '\0';
+                        g_osk_r = 1; g_osk_c = 0;
+                        sub = SUB_AI_OSK;
+                    }
+                }
+            } else if (b == UI_A) {
+                if (g_term_pid <= 0) {
+                    g_osk_mode = OSK_TERM;
+                    g_osk_layer = 0;
+                    g_osk_show_secret = 0;
+                    snprintf(g_custom_prompt, sizeof(g_custom_prompt), "%s", g_term_cmd);
+                    g_osk_r = 1; g_osk_c = 0;
+                    sub = SUB_AI_OSK;
+                }
+            }
         } else if (sub == SUB_WIFI) {
             if (b == UI_B) sub = SUB_NONE;
             else if (b == UI_Y) wifi_scan_networks();
@@ -4414,9 +5258,8 @@ int main(void) {
                 }
             }
         } else if (sub == SUB_YOUTUBE) {
-            if (b == UI_B) sub = SUB_NONE;
-            else if (b == UI_Y) yt_search(&fb, in_fds, in_cnt, g_yt_query);
-            else if (b == UI_X || b == UI_SELECT) {
+            if (b == UI_Y) yt_search(&fb, in_fds, in_cnt, g_yt_query);
+            else if (b == UI_X) {
                 g_osk_mode = OSK_YT_SEARCH;
                 g_custom_prompt[0] = '\0';
                 g_osk_r = 1; g_osk_c = 0;
@@ -4445,7 +5288,7 @@ int main(void) {
                 }
             }
         } else if (sub == SUB_GOOGLE) {
-            if (b == UI_X || b == UI_SELECT) {
+            if (b == UI_X) {
                 g_osk_mode = OSK_GOOGLE;
                 snprintf(g_custom_prompt, sizeof(g_custom_prompt), "%s", g_goog_query);
                 g_osk_r = 1; g_osk_c = 0;
@@ -4509,14 +5352,15 @@ int main(void) {
                 }
             }
         } else if (sub == SUB_FILES) {
-            if (b == UI_B) sub = SUB_NONE;
-            else if (b == UI_Y) scan_files();
+            if (b == UI_Y) scan_files();
             else if (g_file_count > 0) {
                 if (b == UI_UP) { g_file_cursor = (g_file_cursor + g_file_count - 1) % g_file_count; load_file_preview(g_file_cursor); }
                 else if (b == UI_DOWN) { g_file_cursor = (g_file_cursor + 1) % g_file_count; load_file_preview(g_file_cursor); }
             }
         } else if (sub == SUB_GOL) {
-            if (b == UI_B) sub = SUB_NONE;
+            if (b == UI_B) {
+                if (g_gol_running) g_gol_running = 0;
+            }
             else if (b == UI_UP) g_gol_cy = (g_gol_cy + GOL_H - 1) % GOL_H;
             else if (b == UI_DOWN) g_gol_cy = (g_gol_cy + 1) % GOL_H;
             else if (b == UI_LEFT) g_gol_cx = (g_gol_cx + GOL_W - 1) % GOL_W;
@@ -4527,7 +5371,7 @@ int main(void) {
             else if (b == UI_Y) gol_randomize();
             else if (b == UI_L1) gol_spawn_glider(g_gol_cx, g_gol_cy);
             else if (b == UI_R1) { gol_clear(); gol_spawn_gun(2, 2); }
-            else if (b == UI_SELECT) { gol_clear(); g_gol_running = 0; }
+            else if (b == UI_L2) { gol_clear(); g_gol_running = 0; }
             else if (b == UI_VOL_UP && g_gol_delay_ms > 50) g_gol_delay_ms -= 50;
             else if (b == UI_VOL_DOWN && g_gol_delay_ms < 500) g_gol_delay_ms += 50;
         } else if (sub == SUB_INPUT_TEST) {
@@ -4628,25 +5472,13 @@ int main(void) {
             }
         } else if (rail == RAIL_APPS) {
             if (b == UI_LEFT) {
-                if (cursor == 0) cursor = 4;
-                else if (cursor == 5) cursor = 9;
-                else if (cursor == 10) cursor = 12;
-                else cursor--;
+                cursor = (cursor % 5 == 0) ? (cursor + 4) : (cursor - 1);
             } else if (b == UI_RIGHT) {
-                if (cursor == 4) cursor = 0;
-                else if (cursor == 9) cursor = 5;
-                else if (cursor == 12) cursor = 10;
-                else cursor++;
+                cursor = (cursor % 5 == 4) ? (cursor - 4) : (cursor + 1);
             } else if (b == UI_UP) {
-                if (cursor >= 5 && cursor <= 9) cursor -= 5;
-                else if (cursor == 10) cursor = 5;
-                else if (cursor == 11) cursor = 6;
-                else if (cursor == 12) cursor = 8;
+                if (cursor >= 5) cursor -= 5;
             } else if (b == UI_DOWN) {
-                if (cursor <= 4) cursor += 5;
-                else if (cursor == 5) cursor = 10;
-                else if (cursor == 6 || cursor == 7) cursor = 11;
-                else if (cursor == 8 || cursor == 9) cursor = 12;
+                if (cursor + 5 < METRO_APP_COUNT) cursor += 5;
             } else if (b == UI_A || b == UI_START) {
                 if (cursor == 0) {
                     sub = SUB_GOOGLE;
@@ -4666,24 +5498,48 @@ int main(void) {
                     cgpt_load_key();
                     sub = SUB_CHATGPT;
                 } else if (cursor == 5) {
-                    if (!g_media_scanned) media_scan_all();
-                    sub = SUB_MEDIA;
+                    if (!g_video_scanned) video_scan_all();
+                    sub = SUB_VIDEO;
                 } else if (cursor == 6) {
-                    sub = SUB_EMAIL;
+                    if (!g_music_scanned) music_scan_all();
+                    sub = SUB_MUSIC;
                 } else if (cursor == 7) {
-                    sub = SUB_BIBLE;
+                    mail_load_conf();
+                    sub = SUB_EMAIL;
+                    if (g_mail_signed_in && g_mail_count == 0 && net_link_state() > 0) {
+                        snprintf(g_mail_status, sizeof(g_mail_status), "SYNCING INBOX...");
+                        draw_new_app_subview(&fb, SUB_EMAIL);
+                        fb_present(&fb);
+                        mail_sync_imap();
+                    }
                 } else if (cursor == 8) {
-                    if (!g_wx_loaded && net_link_state() > 0) weather_fetch();
-                    sub = SUB_WEATHER;
+                    bible_init();
+                    g_bible_mode = 0;
+                    sub = SUB_BIBLE;
                 } else if (cursor == 9) {
-                    sub = SUB_CLOCK;
+                    sub = SUB_WEATHER;
+                    if (!g_wx_loaded) {
+                        snprintf(g_wx_status, sizeof(g_wx_status), "LOCATING VIA WI-FI...");
+                        draw_new_app_subview(&fb, SUB_WEATHER);
+                        fb_present(&fb);
+                        weather_fetch();
+                    }
                 } else if (cursor == 10) {
-                    sub = SUB_METRONOME;
+                    if (!g_local_tz_synced && net_link_state() > 0) clock_sync_local_tz();
+                    sub = SUB_CLOCK;
                 } else if (cursor == 11) {
+                    sub = SUB_METRONOME;
+                } else if (cursor == 12) {
                     photos_scan_all();
                     sub = SUB_PHOTOS;
-                } else if (cursor == 12) {
+                } else if (cursor == 13) {
+                    if (!g_local_tz_synced && net_link_state() > 0) clock_sync_local_tz();
+                    gettimeofday(&g_art_tick, NULL);
                     sub = SUB_ARTWALL;
+                } else if (cursor == 14) {
+                    term_init();
+                    g_term_menu = 0;
+                    sub = SUB_TERMINAL;
                 }
             }
         } else if (rail == RAIL_SYS) {
